@@ -42,6 +42,7 @@
             border-radius: 24px;
             padding: 28px;
             box-shadow: 0 18px 48px rgba(78, 53, 31, 0.08);
+            margin-bottom: 24px;
         }
 
         h1 {
@@ -125,11 +126,10 @@
 
         audio {
             width: 100%;
-            margin: 8px 0 24px;
+            margin: 8px 0 0;
         }
 
         pre {
-            min-height: 200px;
             margin: 0;
             padding: 18px;
             border-radius: 18px;
@@ -138,6 +138,111 @@
             color: var(--text);
             font-family: "SFMono-Regular", Consolas, monospace;
             white-space: pre-wrap;
+        }
+
+        .section-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .section-head h2 {
+            margin: 0;
+        }
+
+        .jobs {
+            display: grid;
+            gap: 16px;
+        }
+
+        .job-card {
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid var(--line);
+            border-radius: 20px;
+            padding: 18px;
+        }
+
+        .job-top {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px 16px;
+            margin-bottom: 12px;
+        }
+
+        .job-title {
+            margin: 0;
+            font-size: 1.05rem;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 999px;
+            padding: 6px 12px;
+            background: #ede0cd;
+            color: var(--accent-strong);
+            font-weight: 600;
+        }
+
+        .badge.processing {
+            background: #f1e0b8;
+        }
+
+        .badge.completed {
+            background: #d8e7d2;
+        }
+
+        .badge.failed {
+            background: #f1d1d1;
+            color: var(--danger);
+        }
+
+        .meta-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+
+        .meta-grid .panel {
+            padding: 12px;
+        }
+
+        details {
+            margin-top: 14px;
+        }
+
+        summary {
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--accent-strong);
+        }
+
+        .muted-note {
+            color: var(--muted);
+            margin: 0;
+        }
+
+        .inline-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .link-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 999px;
+            padding: 10px 16px;
+            background: #ebdfce;
+            color: var(--accent-strong);
+            text-decoration: none;
+            font-weight: 600;
         }
     </style>
 </head>
@@ -174,22 +279,106 @@
             <span class="label">Message</span>
             <div class="value" id="message-text">Microphone permission is required before recording can begin.</div>
         </div>
+    </section>
 
-        <h2>Transcript</h2>
-        <pre id="transcript-output">Your transcript will appear here when the background worker finishes processing.</pre>
+    <section class="card">
+        <div class="section-head">
+            <div>
+                <h2>Recent Jobs</h2>
+                <p class="muted-note">Refresh this page anytime to see the latest processing status and saved transcripts.</p>
+            </div>
+            <div class="inline-actions">
+                <a class="link-button" href="{% url 'transcriptions:index' %}">Refresh List</a>
+            </div>
+        </div>
+
+        <div class="jobs">
+            {% for job in jobs %}
+                <article class="job-card">
+                    <div class="job-top">
+                        <div>
+                            <h3 class="job-title">Job #{{ job.id }}{% if job.original_filename %} · {{ job.original_filename }}{% endif %}</h3>
+                            <p class="muted-note">Created {{ job.created_at|date:"Y-m-d H:i:s" }}</p>
+                        </div>
+                        <span class="badge {{ job.status }}">{{ job.status|title }}</span>
+                    </div>
+
+                    <div class="meta-grid">
+                        <div class="panel">
+                            <span class="label">Language</span>
+                            <span class="value">{{ job.language|default:"en" }}</span>
+                        </div>
+                        <div class="panel">
+                            <span class="label">Duration</span>
+                            <span class="value">
+                                {% if job.duration_seconds %}
+                                    {{ job.duration_seconds }} sec
+                                {% else %}
+                                    Unknown
+                                {% endif %}
+                            </span>
+                        </div>
+                        <div class="panel">
+                            <span class="label">Started</span>
+                            <span class="value">
+                                {% if job.started_at %}
+                                    {{ job.started_at|date:"Y-m-d H:i:s" }}
+                                {% else %}
+                                    Not started
+                                {% endif %}
+                            </span>
+                        </div>
+                        <div class="panel">
+                            <span class="label">Finished</span>
+                            <span class="value">
+                                {% if job.finished_at %}
+                                    {{ job.finished_at|date:"Y-m-d H:i:s" }}
+                                {% else %}
+                                    Not finished
+                                {% endif %}
+                            </span>
+                        </div>
+                    </div>
+
+                    {% if job.audio_file %}
+                        <audio controls preload="none">
+                            <source src="{{ job.audio_file.url }}">
+                            Your browser does not support audio playback.
+                        </audio>
+                    {% endif %}
+
+                    {% if job.transcript_text %}
+                        <details>
+                            <summary>Show Transcript</summary>
+                            <pre>{{ job.transcript_text }}</pre>
+                        </details>
+                    {% elif job.error_message %}
+                        <details>
+                            <summary>Show Error Details</summary>
+                            <pre class="danger">{{ job.error_message }}</pre>
+                        </details>
+                    {% else %}
+                        <p class="muted-note">Transcript text is not available yet. Refresh the page later to see the latest result.</p>
+                    {% endif %}
+                </article>
+            {% empty %}
+                <div class="panel">
+                    <span class="label">No Jobs Yet</span>
+                    <p class="muted-note">Record and upload your first audio clip to create a transcription job.</p>
+                </div>
+            {% endfor %}
+        </div>
     </section>
 </main>
 
 <script>
     const maxRecordingSeconds = {{ max_recording_seconds }};
     const createUrl = "{% url 'transcriptions:create-transcription' %}";
-    const detailBaseUrl = "/api/transcriptions/";
 
     const timerEl = document.getElementById("timer");
     const uploadStatusEl = document.getElementById("upload-status");
     const jobStatusEl = document.getElementById("job-status");
     const messageTextEl = document.getElementById("message-text");
-    const transcriptOutputEl = document.getElementById("transcript-output");
     const audioPreviewEl = document.getElementById("audio-preview");
     const startButton = document.getElementById("start-button");
     const stopButton = document.getElementById("stop-button");
@@ -201,7 +390,6 @@
     let recordedBlob = null;
     let recordingInterval = null;
     let elapsedSeconds = 0;
-    let statusPollTimeout = null;
 
     function formatTime(totalSeconds) {
         const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
@@ -219,13 +407,6 @@
             .split("; ")
             .find((row) => row.startsWith("csrftoken="));
         return cookie ? decodeURIComponent(cookie.split("=")[1]) : "";
-    }
-
-    function clearPolling() {
-        if (statusPollTimeout) {
-            clearTimeout(statusPollTimeout);
-            statusPollTimeout = null;
-        }
     }
 
     function stopRecordingTimer() {
@@ -279,8 +460,6 @@
     }
 
     async function startRecording() {
-        clearPolling();
-        transcriptOutputEl.textContent = "Your transcript will appear here when the background worker finishes processing.";
         uploadStatusEl.textContent = "Idle";
         jobStatusEl.textContent = "Waiting";
         uploadButton.disabled = true;
@@ -374,44 +553,15 @@
 
             uploadStatusEl.textContent = "Uploaded";
             jobStatusEl.textContent = payload.status;
-            setMessage(`Upload complete. Job #${payload.id} is waiting for the worker.`);
-            pollJobStatus(payload.id);
+            setMessage(`Upload complete. Job #${payload.id} was saved. Reloading the page to show it in the history list.`);
+            window.setTimeout(() => {
+                window.location.reload();
+            }, 600);
         } catch (error) {
             uploadStatusEl.textContent = "Failed";
             jobStatusEl.textContent = "Failed";
             uploadButton.disabled = false;
             setMessage(error.message, true);
-        }
-    }
-
-    async function pollJobStatus(jobId) {
-        try {
-            const response = await fetch(`${detailBaseUrl}${jobId}/`, {
-                method: "GET",
-                headers: {
-                    "Accept": "application/json",
-                },
-            });
-
-            const payload = await response.json();
-            jobStatusEl.textContent = payload.status;
-
-            if (payload.status === "completed") {
-                transcriptOutputEl.textContent = payload.transcript_text || "The worker finished, but no transcript text was returned.";
-                setMessage("Transcription completed successfully.");
-                return;
-            }
-
-            if (payload.status === "failed") {
-                transcriptOutputEl.textContent = payload.error_message || "The transcription worker reported an unknown error.";
-                setMessage("The worker failed to transcribe the audio.", true);
-                return;
-            }
-
-            transcriptOutputEl.textContent = "Waiting for the background worker to finish transcription...";
-            statusPollTimeout = window.setTimeout(() => pollJobStatus(jobId), 3000);
-        } catch (error) {
-            setMessage(`Unable to fetch job status: ${error.message}`, true);
         }
     }
 

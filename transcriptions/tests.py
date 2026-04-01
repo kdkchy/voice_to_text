@@ -60,10 +60,12 @@ class TranscriptionFlowTests(TestCase):
         super().tearDown()
 
     def test_index_page_renders(self):
+        create_job_from_upload(build_wav_file())
         response = self.client.get(reverse('transcriptions:index'))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Voice Transcription Prototype')
+        self.assertContains(response, 'Recent Jobs')
 
     def test_create_job_endpoint_creates_pending_job(self):
         response = self.client.post(
