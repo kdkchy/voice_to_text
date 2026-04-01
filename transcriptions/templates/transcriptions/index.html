@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Voice Transcription Prototype</title>
+    <style>
+        :root {
+            color-scheme: light;
+            font-family: "Segoe UI", sans-serif;
+            --bg: #f4f1ea;
+            --card: #fffaf1;
+            --line: #d7cdbd;
+            --text: #2f2419;
+            --muted: #756452;
+            --accent: #6f4e37;
+            --accent-strong: #4a2f1d;
+            --danger: #9f2d2d;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background:
+                radial-gradient(circle at top right, rgba(180, 136, 96, 0.2), transparent 35%),
+                linear-gradient(180deg, #efe6d8 0%, var(--bg) 100%);
+            color: var(--text);
+        }
+
+        main {
+            width: min(880px, calc(100% - 32px));
+            margin: 40px auto;
+        }
+
+        .card {
+            background: rgba(255, 250, 241, 0.94);
+            border: 1px solid var(--line);
+            border-radius: 24px;
+            padding: 28px;
+            box-shadow: 0 18px 48px rgba(78, 53, 31, 0.08);
+        }
+
+        h1 {
+            margin-top: 0;
+            margin-bottom: 12px;
+            font-size: clamp(2rem, 4vw, 3rem);
+            line-height: 1;
+        }
+
+        p {
+            margin-top: 0;
+            color: var(--muted);
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 24px 0;
+        }
+
+        button {
+            border: none;
+            border-radius: 999px;
+            padding: 12px 18px;
+            font: inherit;
+            cursor: pointer;
+            transition: transform 0.15s ease, opacity 0.15s ease;
+        }
+
+        button:hover:enabled {
+            transform: translateY(-1px);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .primary {
+            background: var(--accent);
+            color: white;
+        }
+
+        .secondary {
+            background: #ebdfce;
+            color: var(--accent-strong);
+        }
+
+        .status-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 24px;
+        }
+
+        .panel {
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            padding: 16px;
+        }
+
+        .label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--muted);
+        }
+
+        .value {
+            font-size: 1.05rem;
+            font-weight: 600;
+        }
+
+        .danger {
+            color: var(--danger);
+        }
+
+        audio {
+            width: 100%;
+            margin: 8px 0 24px;
+        }
+
+        pre {
+            min-height: 200px;
+            margin: 0;
+            padding: 18px;
+            border-radius: 18px;
+            border: 1px solid var(--line);
+            background: #fff;
+            color: var(--text);
+            font-family: "SFMono-Regular", Consolas, monospace;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+<main>
+    <section class="card">
+        <h1>Voice Transcription Prototype</h1>
+        <p>Record up to {{ max_recording_seconds }} seconds of English audio in the browser, upload it to Django, and transcribe it offline with Whisper on the server.</p>
+
+        <div class="status-grid">
+            <div class="panel">
+                <span class="label">Recording Timer</span>
+                <span class="value" id="timer">00:00</span>
+            </div>
+            <div class="panel">
+                <span class="label">Upload Status</span>
+                <span class="value" id="upload-status">Idle</span>
+            </div>
+            <div class="panel">
+                <span class="label">Job Status</span>
+                <span class="value" id="job-status">Waiting</span>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button class="primary" id="start-button" type="button">Start Recording</button>
+            <button class="secondary" id="stop-button" type="button" disabled>Stop Recording</button>
+            <button class="secondary" id="upload-button" type="button" disabled>Upload Audio</button>
+        </div>
+
+        <audio id="audio-preview" controls hidden></audio>
+
+        <div class="panel" id="message-panel">
+            <span class="label">Message</span>
+            <div class="value" id="message-text">Microphone permission is required before recording can begin.</div>
+        </div>
+
+        <h2>Transcript</h2>
+        <pre id="transcript-output">Your transcript will appear here when the background worker finishes processing.</pre>
+    </section>
+</main>
+
+<script>
+    const maxRecordingSeconds = {{ max_recording_seconds }};
+    const createUrl = "{% url 'transcriptions:create-transcription' %}";
+    const detailBaseUrl = "/api/transcriptions/";
+
+    const timerEl = document.getElementById("timer");
+    const uploadStatusEl = document.getElementById("upload-status");
+    const jobStatusEl = document.getElementById("job-status");
+    const messageTextEl = document.getElementById("message-text");
+    const transcriptOutputEl = document.getElementById("transcript-output");
+    const audioPreviewEl = document.getElementById("audio-preview");
+    const startButton = document.getElementById("start-button");
+    const stopButton = document.getElementById("stop-button");
+    const uploadButton = document.getElementById("upload-button");
+
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let recordedChunks = [];
+    let recordedBlob = null;
+    let recordingInterval = null;
+    let elapsedSeconds = 0;
+    let statusPollTimeout = null;
+
+    function formatTime(totalSeconds) {
+        const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+        const seconds = String(totalSeconds % 60).padStart(2, "0");
+        return `${minutes}:${seconds}`;
+    }
+
+    function setMessage(text, isError = false) {
+        messageTextEl.textContent = text;
+        messageTextEl.classList.toggle("danger", isError);
+    }
+
+    function getCsrfToken() {
+        const cookie = document.cookie
+            .split("; ")
+            .find((row) => row.startsWith("csrftoken="));
+        return cookie ? decodeURIComponent(cookie.split("=")[1]) : "";
+    }
+
+    function clearPolling() {
+        if (statusPollTimeout) {
+            clearTimeout(statusPollTimeout);
+            statusPollTimeout = null;
+        }
+    }
+
+    function stopRecordingTimer() {
+        if (recordingInterval) {
+            clearInterval(recordingInterval);
+            recordingInterval = null;
+        }
+    }
+
+    function resetRecorderState() {
+        stopRecordingTimer();
+        elapsedSeconds = 0;
+        timerEl.textContent = formatTime(0);
+        startButton.disabled = false;
+        stopButton.disabled = true;
+
+        if (mediaStream) {
+            mediaStream.getTracks().forEach((track) => track.stop());
+            mediaStream = null;
+        }
+    }
+
+    function getSupportedMimeType() {
+        const mimeTypes = [
+            "audio/webm;codecs=opus",
+            "audio/webm",
+            "audio/ogg;codecs=opus",
+            "audio/mp4",
+            "",
+        ];
+
+        return mimeTypes.find((mimeType) => {
+            return mimeType === "" || MediaRecorder.isTypeSupported(mimeType);
+        });
+    }
+
+    function getFileExtension(blobType) {
+        if (blobType.includes("ogg")) {
+            return "ogg";
+        }
+
+        if (blobType.includes("mp4") || blobType.includes("aac") || blobType.includes("mpeg")) {
+            return "mp4";
+        }
+
+        if (blobType.includes("wav")) {
+            return "wav";
+        }
+
+        return "webm";
+    }
+
+    async function startRecording() {
+        clearPolling();
+        transcriptOutputEl.textContent = "Your transcript will appear here when the background worker finishes processing.";
+        uploadStatusEl.textContent = "Idle";
+        jobStatusEl.textContent = "Waiting";
+        uploadButton.disabled = true;
+        recordedChunks = [];
+        recordedBlob = null;
+
+        if (!navigator.mediaDevices || !window.MediaRecorder) {
+            setMessage("This browser does not support in-browser audio recording.", true);
+            return;
+        }
+
+        try {
+            mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mimeType = getSupportedMimeType();
+            mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+
+            mediaRecorder.addEventListener("dataavailable", (event) => {
+                if (event.data && event.data.size > 0) {
+                    recordedChunks.push(event.data);
+                }
+            });
+
+            mediaRecorder.addEventListener("stop", () => {
+                const blobType = mediaRecorder.mimeType || "audio/webm";
+                recordedBlob = new Blob(recordedChunks, { type: blobType });
+                audioPreviewEl.src = URL.createObjectURL(recordedBlob);
+                audioPreviewEl.hidden = false;
+                uploadButton.disabled = recordedBlob.size === 0;
+                const formatLabel = recordedBlob.type || "browser default format";
+                setMessage(`Recording complete in ${formatLabel}. Review the audio preview, then upload it.`);
+                resetRecorderState();
+            });
+
+            mediaRecorder.start();
+            startButton.disabled = true;
+            stopButton.disabled = false;
+            setMessage("Recording in progress. The recorder will stop automatically at 5 minutes.");
+            timerEl.textContent = formatTime(0);
+
+            recordingInterval = window.setInterval(() => {
+                elapsedSeconds += 1;
+                timerEl.textContent = formatTime(elapsedSeconds);
+
+                if (elapsedSeconds >= maxRecordingSeconds && mediaRecorder && mediaRecorder.state === "recording") {
+                    mediaRecorder.stop();
+                    setMessage("The 5 minute limit was reached. Recording stopped automatically.");
+                }
+            }, 1000);
+        } catch (error) {
+            resetRecorderState();
+            setMessage(`Unable to access the microphone: ${error.message}`, true);
+        }
+    }
+
+    function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+            mediaRecorder.stop();
+        }
+    }
+
+    async function uploadRecording() {
+        if (!recordedBlob) {
+            setMessage("Please record audio before uploading.", true);
+            return;
+        }
+
+        uploadButton.disabled = true;
+        uploadStatusEl.textContent = "Uploading";
+        jobStatusEl.textContent = "Pending";
+        setMessage("Uploading audio to the server.");
+
+        const extension = getFileExtension(recordedBlob.type || "");
+        const formData = new FormData();
+        formData.append("audio_file", recordedBlob, `recording.${extension}`);
+
+        try {
+            const response = await fetch(createUrl, {
+                method: "POST",
+                headers: {
+                    "X-CSRFToken": getCsrfToken(),
+                },
+                body: formData,
+            });
+
+            const payload = await response.json();
+
+            if (!response.ok) {
+                const errorMessage = payload.audio_file ? payload.audio_file.join(" ") : "Upload failed.";
+                throw new Error(errorMessage);
+            }
+
+            uploadStatusEl.textContent = "Uploaded";
+            jobStatusEl.textContent = payload.status;
+            setMessage(`Upload complete. Job #${payload.id} is waiting for the worker.`);
+            pollJobStatus(payload.id);
+        } catch (error) {
+            uploadStatusEl.textContent = "Failed";
+            jobStatusEl.textContent = "Failed";
+            uploadButton.disabled = false;
+            setMessage(error.message, true);
+        }
+    }
+
+    async function pollJobStatus(jobId) {
+        try {
+            const response = await fetch(`${detailBaseUrl}${jobId}/`, {
+                method: "GET",
+                headers: {
+                    "Accept": "application/json",
+                },
+            });
+
+            const payload = await response.json();
+            jobStatusEl.textContent = payload.status;
+
+            if (payload.status === "completed") {
+                transcriptOutputEl.textContent = payload.transcript_text || "The worker finished, but no transcript text was returned.";
+                setMessage("Transcription completed successfully.");
+                return;
+            }
+
+            if (payload.status === "failed") {
+                transcriptOutputEl.textContent = payload.error_message || "The transcription worker reported an unknown error.";
+                setMessage("The worker failed to transcribe the audio.", true);
+                return;
+            }
+
+            transcriptOutputEl.textContent = "Waiting for the background worker to finish transcription...";
+            statusPollTimeout = window.setTimeout(() => pollJobStatus(jobId), 3000);
+        } catch (error) {
+            setMessage(`Unable to fetch job status: ${error.message}`, true);
+        }
+    }
+
+    startButton.addEventListener("click", startRecording);
+    stopButton.addEventListener("click", stopRecording);
+    uploadButton.addEventListener("click", uploadRecording);
+</script>
+</body>
+</html>
