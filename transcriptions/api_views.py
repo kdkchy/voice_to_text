@@ -21,7 +21,11 @@ class TranscriptionJobCreateAPIView(APIView):
         serializer.is_valid(raise_exception=True)
 
         try:
-            job = create_job_from_upload(serializer.validated_data['audio_file'])
+            job = create_job_from_upload(
+                serializer.validated_data['audio_file'],
+                browser_session_key=serializer.validated_data.get('browser_session_key'),
+                take_number=serializer.validated_data.get('take_number', 1),
+            )
         except DjangoValidationError as exc:
             return Response(
                 {'audio_file': exc.messages},
@@ -29,7 +33,7 @@ class TranscriptionJobCreateAPIView(APIView):
             )
 
         return Response(
-            TranscriptionJobSerializer(job).data,
+            TranscriptionJobSerializer(job, context={'request': request}).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -37,4 +41,4 @@ class TranscriptionJobCreateAPIView(APIView):
 class TranscriptionJobDetailAPIView(APIView):
     def get(self, request, pk):
         job = get_object_or_404(TranscriptionJob, pk=pk)
-        return Response(TranscriptionJobSerializer(job).data)
+        return Response(TranscriptionJobSerializer(job, context={'request': request}).data)

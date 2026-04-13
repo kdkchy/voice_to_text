@@ -35,3 +35,9 @@ Start the worker in another terminal:
 ```
 
 Open `http://127.0.0.1:8000/`, record audio, upload it, and wait for the worker to finish.
+
+
+TMUX
+tmux list-sessions
+tmux attach -t <session_name>
+Ctrl+b then n, or p

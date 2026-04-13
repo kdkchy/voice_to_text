@@ -1,16 +1,23 @@
 import math
+import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from transcriptions.models import TranscriptionJob
+from transcriptions.models import TranscriptionJob, TranscriptionSession
 from transcriptions.services.audio import probe_audio_metadata
 from transcriptions.services.transcription import transcribe_audio_file
 
 
-def create_job_from_upload(uploaded_file):
+def create_job_from_upload(uploaded_file, browser_session_key=None, take_number=1):
+    session_key = browser_session_key or uuid.uuid4().hex
+    session, _ = TranscriptionSession.objects.get_or_create(
+        browser_session_key=session_key,
+    )
     job = TranscriptionJob.objects.create(
+        session=session,
+        take_number=max(int(take_number or 1), 1),
         audio_file=uploaded_file,
         original_filename=uploaded_file.name,
         file_size_bytes=uploaded_file.size,

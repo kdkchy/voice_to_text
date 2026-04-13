@@ -16,6 +16,7 @@
             --accent: #6f4e37;
             --accent-strong: #4a2f1d;
             --danger: #9f2d2d;
+            --success: #2e6b3c;
         }
 
         * {
@@ -32,7 +33,7 @@
         }
 
         main {
-            width: min(880px, calc(100% - 32px));
+            width: min(960px, calc(100% - 32px));
             margin: 40px auto;
         }
 
@@ -61,7 +62,7 @@
             display: flex;
             flex-wrap: wrap;
             gap: 12px;
-            margin: 24px 0;
+            margin: 24px 0 12px;
         }
 
         button {
@@ -73,7 +74,8 @@
             transition: transform 0.15s ease, opacity 0.15s ease;
         }
 
-        button:hover:enabled {
+        button:hover:enabled,
+        .link-button:hover {
             transform: translateY(-1px);
         }
 
@@ -90,6 +92,11 @@
         .secondary {
             background: #ebdfce;
             color: var(--accent-strong);
+        }
+
+        .danger-button {
+            background: #f1d1d1;
+            color: var(--danger);
         }
 
         .status-grid {
@@ -122,6 +129,10 @@
 
         .danger {
             color: var(--danger);
+        }
+
+        .success {
+            color: var(--success);
         }
 
         audio {
@@ -194,6 +205,7 @@
 
         .badge.completed {
             background: #d8e7d2;
+            color: var(--success);
         }
 
         .badge.failed {
@@ -243,6 +255,23 @@
             color: var(--accent-strong);
             text-decoration: none;
             font-weight: 600;
+            transition: transform 0.15s ease;
+        }
+
+        .helper-copy {
+            margin-bottom: 0;
+        }
+
+        .clip-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 20px;
         }
     </style>
 </head>
@@ -250,7 +279,7 @@
 <main>
     <section class="card">
         <h1>Voice Transcription Prototype</h1>
-        <p>Record up to {{ max_recording_seconds }} seconds of English audio in the browser, upload it to Django, and transcribe it offline with Whisper on the server.</p>
+        <p>Record several takes in the browser, save them locally across refreshes, then upload each take separately for offline transcription with Whisper on the server.</p>
 
         <div class="status-grid">
             <div class="panel">
@@ -258,22 +287,23 @@
                 <span class="value" id="timer">00:00</span>
             </div>
             <div class="panel">
-                <span class="label">Upload Status</span>
-                <span class="value" id="upload-status">Idle</span>
+                <span class="label">Session State</span>
+                <span class="value" id="session-state">Idle</span>
             </div>
             <div class="panel">
-                <span class="label">Job Status</span>
-                <span class="value" id="job-status">Waiting</span>
+                <span class="label">Saved Clips</span>
+                <span class="value" id="clip-count">0</span>
             </div>
         </div>
 
         <div class="controls">
-            <button class="primary" id="start-button" type="button">Start Recording</button>
-            <button class="secondary" id="stop-button" type="button" disabled>Stop Recording</button>
-            <button class="secondary" id="upload-button" type="button" disabled>Upload Audio</button>
+            <button class="primary" id="play-button" type="button">Play</button>
+            <button class="secondary" id="pause-button" type="button" disabled>Pause</button>
+            <button class="secondary" id="stop-button" type="button" disabled>Stop</button>
+            <button class="danger-button" id="reset-button" type="button" disabled>Reset Session</button>
         </div>
 
-        <audio id="audio-preview" controls hidden></audio>
+        <p class="helper-copy">Pause saves the current take and lets Play begin a new take. Stop finishes the whole session. Saved takes stay in this browser until you upload or reset the session.</p>
 
         <div class="panel" id="message-panel">
             <span class="label">Message</span>
@@ -284,112 +314,76 @@
     <section class="card">
         <div class="section-head">
             <div>
-                <h2>Recent Jobs</h2>
-                <p class="muted-note">Refresh this page anytime to see the latest processing status and saved transcripts.</p>
+                <h2 id="current-session-title">Current Session</h2>
+                <p class="muted-note" id="current-session-note">Each saved take is grouped into one session. After upload, the server will assign one shared session number to every take in this batch.</p>
+            </div>
+        </div>
+
+        <div class="jobs" id="clip-list"></div>
+        <div class="jobs" id="session-transcript-list"></div>
+    </section>
+
+    <section class="card">
+        <div class="section-head">
+            <div>
+                <h2>Recent Sessions</h2>
+                <p class="muted-note">Uploaded takes move here immediately and stay visible as server-owned sessions.</p>
             </div>
             <div class="inline-actions">
                 <a class="link-button" href="{% url 'transcriptions:index' %}">Refresh List</a>
             </div>
         </div>
 
-        <div class="jobs">
-            {% for job in jobs %}
-                <article class="job-card">
-                    <div class="job-top">
-                        <div>
-                            <h3 class="job-title">Job #{{ job.id }}{% if job.original_filename %} · {{ job.original_filename }}{% endif %}</h3>
-                            <p class="muted-note">Created {{ job.created_at|date:"Y-m-d H:i:s" }}</p>
-                        </div>
-                        <span class="badge {{ job.status }}">{{ job.status|title }}</span>
-                    </div>
-
-                    <div class="meta-grid">
-                        <div class="panel">
-                            <span class="label">Language</span>
-                            <span class="value">{{ job.language|default:"en" }}</span>
-                        </div>
-                        <div class="panel">
-                            <span class="label">Duration</span>
-                            <span class="value">
-                                {% if job.duration_seconds %}
-                                    {{ job.duration_seconds }} sec
-                                {% else %}
-                                    Unknown
-                                {% endif %}
-                            </span>
-                        </div>
-                        <div class="panel">
-                            <span class="label">Started</span>
-                            <span class="value">
-                                {% if job.started_at %}
-                                    {{ job.started_at|date:"Y-m-d H:i:s" }}
-                                {% else %}
-                                    Not started
-                                {% endif %}
-                            </span>
-                        </div>
-                        <div class="panel">
-                            <span class="label">Finished</span>
-                            <span class="value">
-                                {% if job.finished_at %}
-                                    {{ job.finished_at|date:"Y-m-d H:i:s" }}
-                                {% else %}
-                                    Not finished
-                                {% endif %}
-                            </span>
-                        </div>
-                    </div>
-
-                    {% if job.audio_file %}
-                        <audio controls preload="none">
-                            <source src="{{ job.audio_file.url }}">
-                            Your browser does not support audio playback.
-                        </audio>
-                    {% endif %}
-
-                    {% if job.transcript_text %}
-                        <details>
-                            <summary>Show Transcript</summary>
-                            <pre>{{ job.transcript_text }}</pre>
-                        </details>
-                    {% elif job.error_message %}
-                        <details>
-                            <summary>Show Error Details</summary>
-                            <pre class="danger">{{ job.error_message }}</pre>
-                        </details>
-                    {% else %}
-                        <p class="muted-note">Transcript text is not available yet. Refresh the page later to see the latest result.</p>
-                    {% endif %}
-                </article>
-            {% empty %}
-                <div class="panel">
-                    <span class="label">No Jobs Yet</span>
-                    <p class="muted-note">Record and upload your first audio clip to create a transcription job.</p>
-                </div>
-            {% endfor %}
-        </div>
+        <div class="jobs" id="recent-session-list"></div>
     </section>
 </main>
+
+{{ sessions_data|json_script:"initial-server-sessions" }}
 
 <script>
     const maxRecordingSeconds = {{ max_recording_seconds }};
     const createUrl = "{% url 'transcriptions:create-transcription' %}";
+    const detailUrlTemplate = "{% url 'transcriptions:transcription-detail' 0 %}";
+    const sessionStorageKey = "browser-transcription-session";
 
     const timerEl = document.getElementById("timer");
-    const uploadStatusEl = document.getElementById("upload-status");
-    const jobStatusEl = document.getElementById("job-status");
+    const sessionStateEl = document.getElementById("session-state");
+    const clipCountEl = document.getElementById("clip-count");
     const messageTextEl = document.getElementById("message-text");
-    const audioPreviewEl = document.getElementById("audio-preview");
-    const startButton = document.getElementById("start-button");
+    const currentSessionTitleEl = document.getElementById("current-session-title");
+    const currentSessionNoteEl = document.getElementById("current-session-note");
+    const playButton = document.getElementById("play-button");
+    const pauseButton = document.getElementById("pause-button");
     const stopButton = document.getElementById("stop-button");
-    const uploadButton = document.getElementById("upload-button");
+    const resetButton = document.getElementById("reset-button");
+    const clipListEl = document.getElementById("clip-list");
+    const sessionTranscriptListEl = document.getElementById("session-transcript-list");
+    const recentSessionListEl = document.getElementById("recent-session-list");
 
     let mediaRecorder = null;
     let mediaStream = null;
-    let recordedChunks = [];
-    let recordedBlob = null;
     let recordingInterval = null;
     let elapsedSeconds = 0;
+    let currentChunks = [];
+    let currentMimeType = "audio/webm";
+    let recorderStopIntent = "pause";
+    let currentSession = createEmptySession();
+    let dbPromise = null;
+    let pollInterval = null;
+    let serverSessions = JSON.parse(document.getElementById("initial-server-sessions").textContent);
+    const clipAudioUrls = new Map();
+
+    function createEmptySession() {
+        return {
+            id: sessionStorageKey,
+            version: 1,
+            browserSessionKey: generateBrowserSessionKey(),
+            serverSessionId: null,
+            finished: false,
+            nextNumber: 1,
+            clips: [],
+        };
+    }
 
     function formatTime(totalSeconds) {
         const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
@@ -397,9 +391,10 @@
         return `${minutes}:${seconds}`;
     }
 
-    function setMessage(text, isError = false) {
+    function setMessage(text, isError = false, isSuccess = false) {
         messageTextEl.textContent = text;
         messageTextEl.classList.toggle("danger", isError);
+        messageTextEl.classList.toggle("success", isSuccess && !isError);
     }
 
     function getCsrfToken() {
@@ -407,26 +402,6 @@
             .split("; ")
             .find((row) => row.startsWith("csrftoken="));
         return cookie ? decodeURIComponent(cookie.split("=")[1]) : "";
-    }
-
-    function stopRecordingTimer() {
-        if (recordingInterval) {
-            clearInterval(recordingInterval);
-            recordingInterval = null;
-        }
-    }
-
-    function resetRecorderState() {
-        stopRecordingTimer();
-        elapsedSeconds = 0;
-        timerEl.textContent = formatTime(0);
-        startButton.disabled = false;
-        stopButton.disabled = true;
-
-        if (mediaStream) {
-            mediaStream.getTracks().forEach((track) => track.stop());
-            mediaStream = null;
-        }
     }
 
     function getSupportedMimeType() {
@@ -438,9 +413,7 @@
             "",
         ];
 
-        return mimeTypes.find((mimeType) => {
-            return mimeType === "" || MediaRecorder.isTypeSupported(mimeType);
-        });
+        return mimeTypes.find((mimeType) => mimeType === "" || MediaRecorder.isTypeSupported(mimeType));
     }
 
     function getFileExtension(blobType) {
@@ -459,12 +432,560 @@
         return "webm";
     }
 
+    function getDetailUrl(jobId) {
+        return detailUrlTemplate.replace("/0/", `/${jobId}/`);
+    }
+
+    async function parseResponsePayload(response) {
+        const rawText = await response.text();
+        if (!rawText) {
+            return {};
+        }
+
+        try {
+            return JSON.parse(rawText);
+        } catch (error) {
+            const condensed = rawText.replace(/\s+/g, " ").trim();
+            throw new Error(
+                condensed.startsWith("<!DOCTYPE") || condensed.startsWith("<html")
+                    ? "The server returned an HTML error page instead of JSON."
+                    : condensed.slice(0, 180)
+            );
+        }
+    }
+
+    function generateClipId() {
+        return `clip-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    function generateBrowserSessionKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+            return window.crypto.randomUUID();
+        }
+
+        return `session-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    function stopRecordingTimer() {
+        if (recordingInterval) {
+            clearInterval(recordingInterval);
+            recordingInterval = null;
+        }
+    }
+
+    function cleanupRecorder() {
+        stopRecordingTimer();
+        elapsedSeconds = 0;
+        timerEl.textContent = formatTime(0);
+        currentChunks = [];
+
+        if (mediaStream) {
+            mediaStream.getTracks().forEach((track) => track.stop());
+            mediaStream = null;
+        }
+
+        mediaRecorder = null;
+    }
+
+    function getClipBadgeClass(clip) {
+        if (clip.uploadState === "completed") {
+            return "completed";
+        }
+
+        if (clip.uploadState === "failed") {
+            return "failed";
+        }
+
+        if (clip.uploadState === "uploading" || clip.uploadState === "processing") {
+            return "processing";
+        }
+
+        return "";
+    }
+
+    function getClipStatusLabel(clip) {
+        if (clip.uploadState === "draft") {
+            return "Ready To Upload";
+        }
+
+        if (clip.uploadState === "uploading") {
+            return "Uploading";
+        }
+
+        if (clip.uploadState === "processing") {
+            return clip.serverStatus ? `Server ${clip.serverStatus}` : "Processing";
+        }
+
+        if (clip.uploadState === "completed") {
+            return "Completed";
+        }
+
+        if (clip.uploadState === "failed") {
+            return "Failed";
+        }
+
+        return "Saved";
+    }
+
+    function revokeClipAudioUrls() {
+        clipAudioUrls.forEach((url) => URL.revokeObjectURL(url));
+        clipAudioUrls.clear();
+    }
+
+    function formatDateTime(value) {
+        if (!value) {
+            return "Unknown";
+        }
+
+        return new Date(value).toLocaleString();
+    }
+
+    function getAggregateStatusForSession(session) {
+        const jobs = Array.isArray(session.jobs) ? session.jobs : [];
+        if (jobs.length === 0) {
+            return "empty";
+        }
+
+        if (jobs.some((job) => job.status === "failed")) {
+            return "failed";
+        }
+
+        if (jobs.every((job) => job.status === "completed")) {
+            return "completed";
+        }
+
+        if (jobs.some((job) => job.status === "processing")) {
+            return "processing";
+        }
+
+        return "pending";
+    }
+
+    function normalizeServerJob(job) {
+        return {
+            id: job.id,
+            take_number: job.take_number,
+            status: job.status,
+            original_filename: job.original_filename || "",
+            duration_seconds: job.duration_seconds || null,
+            language: job.language || "en",
+            audio_url: job.audio_url || "",
+            transcript_text: job.transcript_text || "",
+            error_message: job.error_message || "",
+            created_at: job.created_at || null,
+            started_at: job.started_at || null,
+            finished_at: job.finished_at || null,
+        };
+    }
+
+    function upsertServerSessionJob(jobPayload) {
+        const sessionId = jobPayload.session_id;
+        if (!sessionId) {
+            return;
+        }
+
+        let serverSession = serverSessions.find((session) => session.id === sessionId);
+        if (!serverSession) {
+            serverSession = {
+                id: sessionId,
+                created_at: jobPayload.created_at || new Date().toISOString(),
+                aggregate_status: jobPayload.status || "pending",
+                jobs: [],
+            };
+            serverSessions.unshift(serverSession);
+        }
+
+        const normalizedJob = normalizeServerJob(jobPayload);
+        const existingIndex = serverSession.jobs.findIndex((job) => job.id === normalizedJob.id);
+        if (existingIndex >= 0) {
+            serverSession.jobs[existingIndex] = {
+                ...serverSession.jobs[existingIndex],
+                ...normalizedJob,
+            };
+        } else {
+            serverSession.jobs.push(normalizedJob);
+        }
+
+        serverSession.jobs.sort((left, right) => left.take_number - right.take_number);
+        serverSession.aggregate_status = getAggregateStatusForSession(serverSession);
+        serverSessions.sort((left, right) => right.id - left.id);
+    }
+
+    function updateControls() {
+        const isRecording = Boolean(mediaRecorder && mediaRecorder.state === "recording");
+        const hasClips = currentSession.clips.length > 0;
+
+        playButton.disabled = isRecording || currentSession.finished;
+        pauseButton.disabled = !isRecording;
+        stopButton.disabled = currentSession.finished || (!isRecording && !hasClips);
+        resetButton.disabled = isRecording || (!hasClips && !currentSession.finished);
+
+        timerEl.textContent = formatTime(elapsedSeconds);
+        clipCountEl.textContent = String(currentSession.clips.length);
+
+        if (isRecording) {
+            sessionStateEl.textContent = "Recording";
+        } else if (currentSession.finished && hasClips) {
+            sessionStateEl.textContent = "Finished";
+        } else if (hasClips) {
+            sessionStateEl.textContent = "Ready";
+        } else {
+            sessionStateEl.textContent = "Idle";
+        }
+    }
+
+    function renderClipList() {
+        revokeClipAudioUrls();
+        clipListEl.innerHTML = "";
+
+        if (currentSession.clips.length === 0) {
+            const emptyPanel = document.createElement("div");
+            emptyPanel.className = "panel empty-state";
+            emptyPanel.innerHTML = `
+                <span class="label">No Local Draft Session</span>
+                <p class="muted-note">Use Play to begin recording. Uploaded takes belong to the server and appear in Recent Sessions below.</p>
+            `;
+            clipListEl.appendChild(emptyPanel);
+            return;
+        }
+
+        currentSession.clips
+            .slice()
+            .sort((left, right) => left.number - right.number)
+            .forEach((clip) => {
+                const article = document.createElement("article");
+                article.className = "job-card";
+
+                const top = document.createElement("div");
+                top.className = "job-top";
+
+                const header = document.createElement("div");
+                const title = document.createElement("h3");
+                title.className = "job-title";
+                title.textContent = `${clip.number}. Take #${clip.number}`;
+                const created = document.createElement("p");
+                created.className = "muted-note";
+                created.textContent = `Saved ${new Date(clip.createdAt).toLocaleString()}`;
+                header.appendChild(title);
+                header.appendChild(created);
+
+                const badge = document.createElement("span");
+                badge.className = `badge ${getClipBadgeClass(clip)}`.trim();
+                badge.textContent = getClipStatusLabel(clip);
+
+                top.appendChild(header);
+                top.appendChild(badge);
+                article.appendChild(top);
+
+                const metaGrid = document.createElement("div");
+                metaGrid.className = "meta-grid";
+
+                metaGrid.appendChild(createMetaPanel("Duration", clip.durationSeconds ? `${clip.durationSeconds} sec` : "Unknown"));
+                metaGrid.appendChild(createMetaPanel("Local File", clip.filename || `take-${clip.number}.${getFileExtension(clip.mimeType || "")}`));
+                metaGrid.appendChild(createMetaPanel("Storage", "Browser draft"));
+                metaGrid.appendChild(createMetaPanel("Upload", "Not uploaded"));
+                metaGrid.appendChild(createMetaPanel("Status", "Local only"));
+
+                article.appendChild(metaGrid);
+
+                if (clip.blob) {
+                    const audio = document.createElement("audio");
+                    audio.controls = true;
+                    const audioUrl = URL.createObjectURL(clip.blob);
+                    clipAudioUrls.set(clip.id, audioUrl);
+                    audio.src = audioUrl;
+                    article.appendChild(audio);
+                }
+
+                const clipActions = document.createElement("div");
+                clipActions.className = "clip-actions";
+
+                const uploadButton = document.createElement("button");
+                uploadButton.type = "button";
+                uploadButton.className = "primary";
+                uploadButton.dataset.action = "upload";
+                uploadButton.dataset.clipId = clip.id;
+                uploadButton.textContent = clip.jobId ? "Re-upload" : "Upload Take";
+                uploadButton.disabled = !(clip.uploadState === "draft" || clip.uploadState === "failed");
+                clipActions.appendChild(uploadButton);
+
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.className = "secondary";
+                removeButton.dataset.action = "remove";
+                removeButton.dataset.clipId = clip.id;
+                removeButton.textContent = "Remove Take";
+                removeButton.disabled = clip.uploadState === "uploading" || clip.uploadState === "processing";
+                clipActions.appendChild(removeButton);
+
+                article.appendChild(clipActions);
+
+                if (clip.errorMessage) {
+                    const errorDetails = document.createElement("details");
+                    const errorSummary = document.createElement("summary");
+                    errorSummary.textContent = `Show Upload Error For Take #${clip.number}`;
+                    const errorBody = document.createElement("pre");
+                    errorBody.className = "danger";
+                    errorBody.textContent = clip.errorMessage;
+                    errorDetails.appendChild(errorSummary);
+                    errorDetails.appendChild(errorBody);
+                    article.appendChild(errorDetails);
+                } else {
+                    const waitingText = document.createElement("p");
+                    waitingText.className = "muted-note";
+                    waitingText.textContent = clip.uploadState === "draft"
+                        ? "This take is saved locally and ready to upload."
+                        : "Transcript text is not available yet. The app will keep checking while this page stays open.";
+                    article.appendChild(waitingText);
+                }
+
+                clipListEl.appendChild(article);
+            });
+    }
+
+    function renderServerSessions() {
+        sessionTranscriptListEl.innerHTML = "";
+        recentSessionListEl.innerHTML = "";
+
+        if (!serverSessions.length) {
+            const emptyPanel = document.createElement("div");
+            emptyPanel.className = "panel";
+            emptyPanel.innerHTML = `
+                <span class="label">No Sessions Yet</span>
+                <p class="muted-note">Record and upload your first session to create grouped transcription results.</p>
+            `;
+            recentSessionListEl.appendChild(emptyPanel);
+            return;
+        }
+
+        serverSessions
+            .slice()
+            .sort((left, right) => right.id - left.id)
+            .forEach((session) => {
+                const article = document.createElement("article");
+                article.className = "job-card";
+
+                const top = document.createElement("div");
+                top.className = "job-top";
+
+                const header = document.createElement("div");
+                const title = document.createElement("h3");
+                title.className = "job-title";
+                title.textContent = `Session #${session.id}`;
+                const created = document.createElement("p");
+                created.className = "muted-note";
+                created.textContent = `Created ${formatDateTime(session.created_at)}`;
+                header.appendChild(title);
+                header.appendChild(created);
+
+                const badge = document.createElement("span");
+                const aggregateStatus = getAggregateStatusForSession(session);
+                badge.className = `badge ${aggregateStatus}`.trim();
+                badge.textContent = aggregateStatus.charAt(0).toUpperCase() + aggregateStatus.slice(1);
+
+                top.appendChild(header);
+                top.appendChild(badge);
+                article.appendChild(top);
+
+                session.jobs
+                    .slice()
+                    .sort((left, right) => left.take_number - right.take_number)
+                    .forEach((job) => {
+                        const jobCard = document.createElement("div");
+                        jobCard.className = "job-card";
+
+                        const jobTop = document.createElement("div");
+                        jobTop.className = "job-top";
+
+                        const jobHeader = document.createElement("div");
+                        const jobTitle = document.createElement("h4");
+                        jobTitle.className = "job-title";
+                        jobTitle.textContent = `Take ${job.take_number}${job.original_filename ? ` · ${job.original_filename}` : ""}`;
+                        const jobMeta = document.createElement("p");
+                        jobMeta.className = "muted-note";
+                        jobMeta.textContent = `Job #${job.id}`;
+                        jobHeader.appendChild(jobTitle);
+                        jobHeader.appendChild(jobMeta);
+
+                        const jobBadge = document.createElement("span");
+                        jobBadge.className = `badge ${job.status}`.trim();
+                        jobBadge.textContent = job.status.charAt(0).toUpperCase() + job.status.slice(1);
+
+                        jobTop.appendChild(jobHeader);
+                        jobTop.appendChild(jobBadge);
+                        jobCard.appendChild(jobTop);
+
+                        const metaGrid = document.createElement("div");
+                        metaGrid.className = "meta-grid";
+                        metaGrid.appendChild(createMetaPanel("Language", job.language || "en"));
+                        metaGrid.appendChild(createMetaPanel("Duration", job.duration_seconds ? `${job.duration_seconds} sec` : "Unknown"));
+                        metaGrid.appendChild(createMetaPanel("Started", formatDateTime(job.started_at)));
+                        metaGrid.appendChild(createMetaPanel("Finished", formatDateTime(job.finished_at)));
+                        jobCard.appendChild(metaGrid);
+
+                        if (job.audio_url) {
+                            const audio = document.createElement("audio");
+                            audio.controls = true;
+                            audio.preload = "none";
+                            const source = document.createElement("source");
+                            source.src = job.audio_url;
+                            audio.appendChild(source);
+                            jobCard.appendChild(audio);
+                        }
+
+                        article.appendChild(jobCard);
+                    });
+
+                const details = document.createElement("details");
+                const summary = document.createElement("summary");
+                summary.textContent = "Show Transcript";
+                details.appendChild(summary);
+
+                const transcript = document.createElement("pre");
+                transcript.textContent = session.jobs
+                    .slice()
+                    .sort((left, right) => left.take_number - right.take_number)
+                    .map((job) => {
+                        if (job.transcript_text) {
+                            return `${job.take_number}. ${job.transcript_text}`;
+                        }
+
+                        if (job.error_message) {
+                            return `${job.take_number}. Error: ${job.error_message}`;
+                        }
+
+                        return `${job.take_number}. Transcript is not available yet.`;
+                    })
+                    .join("\n\n");
+                details.appendChild(transcript);
+
+                article.appendChild(details);
+                recentSessionListEl.appendChild(article);
+            });
+    }
+
+    function createMetaPanel(label, value) {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+
+        const labelEl = document.createElement("span");
+        labelEl.className = "label";
+        labelEl.textContent = label;
+
+        const valueEl = document.createElement("span");
+        valueEl.className = "value";
+        valueEl.textContent = value;
+
+        panel.appendChild(labelEl);
+        panel.appendChild(valueEl);
+        return panel;
+    }
+
+    function renderApp() {
+        currentSessionTitleEl.textContent = "Current Session";
+        currentSessionNoteEl.textContent = currentSession.clips.length
+            ? "Only local, not-yet-uploaded takes stay here. Once uploaded, they move to Recent Sessions below."
+            : "There is no active local session right now. Uploaded takes belong to the server and appear in Recent Sessions below.";
+        updateControls();
+        renderClipList();
+        renderServerSessions();
+    }
+
+    function openSessionDatabase() {
+        if (!window.indexedDB) {
+            return Promise.resolve(null);
+        }
+
+        if (!dbPromise) {
+            dbPromise = new Promise((resolve, reject) => {
+                const request = window.indexedDB.open("transcription-prototype-db", 1);
+
+                request.onupgradeneeded = () => {
+                    const db = request.result;
+                    if (!db.objectStoreNames.contains("sessions")) {
+                        db.createObjectStore("sessions", { keyPath: "id" });
+                    }
+                };
+
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        return dbPromise;
+    }
+
+    async function loadPersistedSession() {
+        const db = await openSessionDatabase();
+        if (!db) {
+            return createEmptySession();
+        }
+
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction("sessions", "readonly");
+            const store = transaction.objectStore("sessions");
+            const request = store.get(sessionStorageKey);
+
+            request.onsuccess = () => {
+                const stored = request.result;
+                if (!stored) {
+                    resolve(createEmptySession());
+                    return;
+                }
+
+                const sanitizedClips = Array.isArray(stored.clips)
+                    ? stored.clips.filter((clip) => !clip.jobId && clip.uploadState !== "completed" && clip.uploadState !== "processing")
+                    : [];
+
+                resolve({
+                    ...createEmptySession(),
+                    ...stored,
+                    browserSessionKey: sanitizedClips.length ? (stored.browserSessionKey || generateBrowserSessionKey()) : generateBrowserSessionKey(),
+                    serverSessionId: sanitizedClips.length ? (stored.serverSessionId || null) : null,
+                    finished: sanitizedClips.length ? Boolean(stored.finished) : false,
+                    nextNumber: sanitizedClips.length ? (stored.nextNumber || (Math.max(...sanitizedClips.map((clip) => clip.number), 0) + 1)) : 1,
+                    clips: sanitizedClips,
+                });
+            };
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function saveSession() {
+        const db = await openSessionDatabase();
+        if (!db) {
+            return;
+        }
+
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction("sessions", "readwrite");
+            const store = transaction.objectStore("sessions");
+            const request = store.put(currentSession);
+            request.onsuccess = () => resolve();
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function clearPersistedSession() {
+        const db = await openSessionDatabase();
+        if (!db) {
+            return;
+        }
+
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction("sessions", "readwrite");
+            const store = transaction.objectStore("sessions");
+            const request = store.delete(sessionStorageKey);
+            request.onsuccess = () => resolve();
+            request.onerror = () => reject(request.error);
+        });
+    }
+
     async function startRecording() {
-        uploadStatusEl.textContent = "Idle";
-        jobStatusEl.textContent = "Waiting";
-        uploadButton.disabled = true;
-        recordedChunks = [];
-        recordedBlob = null;
+        if (currentSession.finished) {
+            setMessage("This session is finished. Reset the session to begin a new one.", true);
+            return;
+        }
 
         if (!navigator.mediaDevices || !window.MediaRecorder) {
             setMessage("This browser does not support in-browser audio recording.", true);
@@ -474,66 +995,180 @@
         try {
             mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             const mimeType = getSupportedMimeType();
+            currentMimeType = mimeType || "audio/webm";
             mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+            currentChunks = [];
+            elapsedSeconds = 0;
+            timerEl.textContent = formatTime(0);
 
             mediaRecorder.addEventListener("dataavailable", (event) => {
                 if (event.data && event.data.size > 0) {
-                    recordedChunks.push(event.data);
+                    currentChunks.push(event.data);
                 }
             });
 
-            mediaRecorder.addEventListener("stop", () => {
-                const blobType = mediaRecorder.mimeType || "audio/webm";
-                recordedBlob = new Blob(recordedChunks, { type: blobType });
-                audioPreviewEl.src = URL.createObjectURL(recordedBlob);
-                audioPreviewEl.hidden = false;
-                uploadButton.disabled = recordedBlob.size === 0;
-                const formatLabel = recordedBlob.type || "browser default format";
-                setMessage(`Recording complete in ${formatLabel}. Review the audio preview, then upload it.`);
-                resetRecorderState();
+            mediaRecorder.addEventListener("stop", async () => {
+                const clipDuration = elapsedSeconds;
+                const blobType = mediaRecorder && mediaRecorder.mimeType ? mediaRecorder.mimeType : currentMimeType;
+                const recordedBlob = new Blob(currentChunks, { type: blobType || "audio/webm" });
+                const intent = recorderStopIntent;
+                cleanupRecorder();
+
+                if (recordedBlob.size > 0) {
+                    const extension = getFileExtension(recordedBlob.type || "");
+                    currentSession.clips.push({
+                        id: generateClipId(),
+                        number: currentSession.nextNumber,
+                        createdAt: new Date().toISOString(),
+                        durationSeconds: clipDuration,
+                        blob: recordedBlob,
+                        mimeType: recordedBlob.type || blobType || "audio/webm",
+                        filename: `take-${currentSession.nextNumber}.${extension}`,
+                        uploadState: "draft",
+                        serverStatus: "Waiting",
+                        jobId: null,
+                        transcriptText: "",
+                        errorMessage: "",
+                    });
+                    currentSession.nextNumber += 1;
+                }
+
+                if (intent === "finish") {
+                    currentSession.finished = true;
+                }
+
+                await saveSession();
+                renderApp();
+
+                if (recordedBlob.size === 0) {
+                    setMessage("The browser returned an empty recording. Please try again.", true);
+                    return;
+                }
+
+                if (intent === "finish") {
+                    setMessage("The current take was saved and the whole session is now finished. Upload each numbered take separately or reset to begin again.", false, true);
+                } else {
+                    setMessage("The current take was saved locally. Press Play to record the next take or upload this one when ready.", false, true);
+                }
             });
 
             mediaRecorder.start();
-            startButton.disabled = true;
-            stopButton.disabled = false;
-            setMessage("Recording in progress. The recorder will stop automatically at 5 minutes.");
-            timerEl.textContent = formatTime(0);
+            renderApp();
+            setMessage(`Recording in progress. Each take can be up to ${formatTime(maxRecordingSeconds)}.`, false, true);
 
             recordingInterval = window.setInterval(() => {
                 elapsedSeconds += 1;
                 timerEl.textContent = formatTime(elapsedSeconds);
 
                 if (elapsedSeconds >= maxRecordingSeconds && mediaRecorder && mediaRecorder.state === "recording") {
+                    recorderStopIntent = "pause";
                     mediaRecorder.stop();
-                    setMessage("The 5 minute limit was reached. Recording stopped automatically.");
+                    setMessage(`The ${formatTime(maxRecordingSeconds)} limit was reached, so this take was saved automatically.`, false, true);
                 }
             }, 1000);
         } catch (error) {
-            resetRecorderState();
+            cleanupRecorder();
+            renderApp();
             setMessage(`Unable to access the microphone: ${error.message}`, true);
         }
     }
 
-    function stopRecording() {
+    function pauseRecording() {
         if (mediaRecorder && mediaRecorder.state === "recording") {
+            recorderStopIntent = "pause";
             mediaRecorder.stop();
         }
     }
 
-    async function uploadRecording() {
-        if (!recordedBlob) {
-            setMessage("Please record audio before uploading.", true);
+    async function stopSession() {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+            recorderStopIntent = "finish";
+            mediaRecorder.stop();
             return;
         }
 
-        uploadButton.disabled = true;
-        uploadStatusEl.textContent = "Uploading";
-        jobStatusEl.textContent = "Pending";
-        setMessage("Uploading audio to the server.");
+        if (currentSession.finished) {
+            return;
+        }
 
-        const extension = getFileExtension(recordedBlob.type || "");
+        if (currentSession.clips.length === 0) {
+            setMessage("Record at least one take before finishing the session.", true);
+            return;
+        }
+
+        currentSession.finished = true;
+        await saveSession();
+        renderApp();
+        setMessage("This recording session is finished. Upload each numbered take separately or reset to start a new session.", false, true);
+    }
+
+    async function resetSession() {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+            setMessage("Pause or stop the active recording before resetting the session.", true);
+            return;
+        }
+
+        const shouldReset = window.confirm("Reset the local draft session and remove unuploaded takes from this browser?");
+        if (!shouldReset) {
+            return;
+        }
+
+        currentSession = createEmptySession();
+        await clearPersistedSession();
+        renderApp();
+        setMessage("The local draft session was cleared. Uploaded server sessions remain listed below.", false, true);
+        startPollingIfNeeded();
+    }
+
+    function findClip(clipId) {
+        return currentSession.clips.find((clip) => clip.id === clipId);
+    }
+
+    async function removeClip(clipId) {
+        const clip = findClip(clipId);
+        if (!clip) {
+            return;
+        }
+
+        currentSession.clips = currentSession.clips.filter((item) => item.id !== clipId);
+
+        if (currentSession.clips.length === 0) {
+            currentSession.finished = false;
+            currentSession.nextNumber = 1;
+            currentSession.serverSessionId = null;
+            currentSession.browserSessionKey = generateBrowserSessionKey();
+        }
+
+        await saveSession();
+        renderApp();
+        startPollingIfNeeded();
+        setMessage(`Take #${clip.number} was removed from the browser session.`, false, true);
+    }
+
+    async function uploadClip(clipId) {
+        const clip = findClip(clipId);
+        if (!clip) {
+            return;
+        }
+
+        if (!(clip.uploadState === "draft" || clip.uploadState === "failed")) {
+            return;
+        }
+
+        clip.uploadState = "uploading";
+        clip.jobId = null;
+        clip.serverStatus = "Uploading";
+        clip.transcriptText = "";
+        clip.errorMessage = "";
+        await saveSession();
+        renderApp();
+        setMessage(`Uploading take #${clip.number} to the server.`, false, true);
+
+        const extension = getFileExtension(clip.mimeType || "");
         const formData = new FormData();
-        formData.append("audio_file", recordedBlob, `recording.${extension}`);
+        formData.append("audio_file", clip.blob, clip.filename || `take-${clip.number}.${extension}`);
+        formData.append("browser_session_key", currentSession.browserSessionKey);
+        formData.append("take_number", String(clip.number));
 
         try {
             const response = await fetch(createUrl, {
@@ -544,30 +1179,155 @@
                 body: formData,
             });
 
-            const payload = await response.json();
-
+            const payload = await parseResponsePayload(response);
             if (!response.ok) {
                 const errorMessage = payload.audio_file ? payload.audio_file.join(" ") : "Upload failed.";
                 throw new Error(errorMessage);
             }
 
-            uploadStatusEl.textContent = "Uploaded";
-            jobStatusEl.textContent = payload.status;
-            setMessage(`Upload complete. Job #${payload.id} was saved. Reloading the page to show it in the history list.`);
-            window.setTimeout(() => {
-                window.location.reload();
-            }, 600);
+            currentSession.serverSessionId = payload.session_id || currentSession.serverSessionId;
+            upsertServerSessionJob(payload);
+            currentSession.clips = currentSession.clips.filter((item) => item.id !== clipId);
+
+            if (currentSession.clips.length === 0) {
+                currentSession = createEmptySession();
+                await clearPersistedSession();
+            } else {
+                await saveSession();
+            }
+
+            renderApp();
+            startPollingIfNeeded();
+            setMessage(`Take #${clip.number} was uploaded to Session #${payload.session_id} and moved to Recent Sessions.`, false, true);
         } catch (error) {
-            uploadStatusEl.textContent = "Failed";
-            jobStatusEl.textContent = "Failed";
-            uploadButton.disabled = false;
-            setMessage(error.message, true);
+            clip.uploadState = "failed";
+            clip.serverStatus = "Upload failed";
+            clip.errorMessage = error.message;
+            await saveSession();
+            renderApp();
+            setMessage(`Take #${clip.number} failed to upload: ${error.message}`, true);
         }
     }
 
-    startButton.addEventListener("click", startRecording);
-    stopButton.addEventListener("click", stopRecording);
-    uploadButton.addEventListener("click", uploadRecording);
+    async function pollPendingJobs() {
+        const pendingJobs = serverSessions.flatMap((session) =>
+            (session.jobs || []).filter((job) => job.status === "pending" || job.status === "processing")
+        );
+        if (pendingJobs.length === 0) {
+            startPollingIfNeeded();
+            return;
+        }
+
+        let didChange = false;
+
+        await Promise.all(pendingJobs.map(async (job) => {
+            try {
+                const response = await fetch(getDetailUrl(job.id));
+                if (!response.ok) {
+                    return;
+                }
+
+                const payload = await parseResponsePayload(response);
+                const previousState = `${job.status}:${job.transcript_text}:${job.error_message}`;
+                upsertServerSessionJob(payload);
+                const updatedSession = serverSessions.find((session) => session.id === payload.session_id);
+                const updatedJob = updatedSession ? updatedSession.jobs.find((item) => item.id === payload.id) : null;
+                const nextState = updatedJob
+                    ? `${updatedJob.status}:${updatedJob.transcript_text}:${updatedJob.error_message}`
+                    : previousState;
+                if (previousState !== nextState) {
+                    didChange = true;
+                }
+            } catch (error) {
+                // Keep the last known state and try again on the next polling cycle.
+            }
+        }));
+
+        if (didChange) {
+            await saveSession();
+            renderApp();
+        }
+
+        startPollingIfNeeded();
+    }
+
+    function startPollingIfNeeded() {
+        const hasProcessingJobs = serverSessions.some((session) =>
+            (session.jobs || []).some((job) => job.status === "pending" || job.status === "processing")
+        );
+
+        if (!hasProcessingJobs) {
+            if (pollInterval) {
+                clearInterval(pollInterval);
+                pollInterval = null;
+            }
+            return;
+        }
+
+        if (!pollInterval) {
+            pollInterval = window.setInterval(() => {
+                pollPendingJobs();
+            }, 4000);
+        }
+    }
+
+    clipListEl.addEventListener("click", async (event) => {
+        const button = event.target.closest("button[data-action]");
+        if (!button) {
+            return;
+        }
+
+        const clipId = button.dataset.clipId;
+        if (!clipId) {
+            return;
+        }
+
+        if (button.dataset.action === "upload") {
+            await uploadClip(clipId);
+        }
+
+        if (button.dataset.action === "remove") {
+            await removeClip(clipId);
+        }
+    });
+
+    playButton.addEventListener("click", startRecording);
+    pauseButton.addEventListener("click", pauseRecording);
+    stopButton.addEventListener("click", stopSession);
+    resetButton.addEventListener("click", resetSession);
+
+    window.addEventListener("beforeunload", (event) => {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+            event.preventDefault();
+            event.returnValue = "A recording is in progress. Pause or stop to save the current take before leaving the page.";
+        }
+    });
+
+    async function initializeApp() {
+        try {
+            currentSession = await loadPersistedSession();
+            renderApp();
+            startPollingIfNeeded();
+            if (!window.indexedDB) {
+                setMessage("This browser does not support IndexedDB, so saved takes cannot persist across refreshes.", true);
+                return;
+            }
+
+            if (currentSession.clips.length > 0) {
+                setMessage("Saved takes were restored from this browser. You can continue uploading them individually.", false, true);
+            }
+
+            if (serverSessions.some((session) => (session.jobs || []).some((job) => job.status === "pending" || job.status === "processing"))) {
+                pollPendingJobs();
+            }
+        } catch (error) {
+            currentSession = createEmptySession();
+            renderApp();
+            setMessage(`Unable to restore the local recording session: ${error.message}`, true);
+        }
+    }
+
+    initializeApp();
 </script>
 </body>
 </html>
