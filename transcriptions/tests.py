@@ -65,7 +65,7 @@ class TranscriptionFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Voice Transcription Prototype')
-        self.assertContains(response, 'Recent Jobs')
+        self.assertContains(response, 'Recent Sessions')
 
     def test_create_job_endpoint_creates_pending_job(self):
         response = self.client.post(

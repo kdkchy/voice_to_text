@@ -65,6 +65,39 @@
             margin: 24px 0 12px;
         }
 
+        .track-control-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 16px;
+            margin: 24px 0 12px;
+        }
+
+        .track-control-card {
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid var(--line);
+            border-radius: 20px;
+            padding: 18px;
+        }
+
+        .track-heading {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+
+        .track-heading h2,
+        .track-heading h3 {
+            margin: 0;
+            font-size: 1.1rem;
+        }
+
+        .track-heading p {
+            margin: 6px 0 0;
+            font-size: 0.92rem;
+        }
+
         button {
             border: none;
             border-radius: 999px;
@@ -97,6 +130,24 @@
         .danger-button {
             background: #f1d1d1;
             color: var(--danger);
+        }
+
+        .button-stack {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 3px;
+            text-align: left;
+            line-height: 1.2;
+        }
+
+        .button-title {
+            font-weight: 700;
+        }
+
+        .button-subtitle {
+            font-size: 0.82rem;
+            opacity: 0.88;
         }
 
         .status-grid {
@@ -273,6 +324,16 @@
             text-align: center;
             padding: 20px;
         }
+
+        .track-group {
+            display: grid;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .track-group:last-child {
+            margin-bottom: 0;
+        }
     </style>
 </head>
 <body>
@@ -296,14 +357,41 @@
             </div>
         </div>
 
+        <div class="track-control-grid">
+            <section class="track-control-card">
+                <div class="track-heading">
+                    <div>
+                        <h2>Main Track</h2>
+                        <p class="muted-note">Main track takes are numbered separately and can switch from the other track automatically.</p>
+                    </div>
+                </div>
+                <div class="controls">
+                    <button class="primary" id="main-play-button" type="button"></button>
+                    <button class="secondary" id="main-pause-button" type="button" disabled>Pause Main Track</button>
+                    <button class="secondary" id="main-stop-button" type="button" disabled>Stop Main Track</button>
+                </div>
+            </section>
+
+            <section class="track-control-card">
+                <div class="track-heading">
+                    <div>
+                        <h2>Second Track</h2>
+                        <p class="muted-note">Only one track can record at a time. Starting this track pauses and saves the active take first.</p>
+                    </div>
+                </div>
+                <div class="controls">
+                    <button class="primary" id="secondary-play-button" type="button"></button>
+                    <button class="secondary" id="secondary-pause-button" type="button" disabled>Pause Second Track</button>
+                    <button class="secondary" id="secondary-stop-button" type="button" disabled>Stop Second Track</button>
+                </div>
+            </section>
+        </div>
+
         <div class="controls">
-            <button class="primary" id="play-button" type="button">Play</button>
-            <button class="secondary" id="pause-button" type="button" disabled>Pause</button>
-            <button class="secondary" id="stop-button" type="button" disabled>Stop</button>
             <button class="danger-button" id="reset-button" type="button" disabled>Reset Session</button>
         </div>
 
-        <p class="helper-copy">Pause saves the current take and lets Play begin a new take. Stop finishes the whole session. Saved takes stay in this browser until you upload or reset the session.</p>
+        <p class="helper-copy">Each track has its own Play, Pause, and Stop flow. Switching tracks saves the current take first, and saved takes stay in this browser until you upload or reset the session.</p>
 
         <div class="panel" id="message-panel">
             <span class="label">Message</span>
@@ -315,7 +403,7 @@
         <div class="section-head">
             <div>
                 <h2 id="current-session-title">Current Session</h2>
-                <p class="muted-note" id="current-session-note">Each saved take is grouped into one session. After upload, the server will assign one shared session number to every take in this batch.</p>
+                <p class="muted-note" id="current-session-note">Each saved take stays grouped by track in this browser. Uploaded jobs keep their track grouping locally, even after refresh.</p>
             </div>
         </div>
 
@@ -345,6 +433,23 @@
     const createUrl = "{% url 'transcriptions:create-transcription' %}";
     const detailUrlTemplate = "{% url 'transcriptions:transcription-detail' 0 %}";
     const sessionStorageKey = "browser-transcription-session";
+    const trackDefinitions = [
+        {
+            key: "main",
+            title: "Main Track",
+            buttonTitle: "Main Track",
+            transcriptTitle: "Main Track",
+            slug: "main-track",
+        },
+        {
+            key: "secondary",
+            title: "Second Track",
+            buttonTitle: "Second Track",
+            transcriptTitle: "Secondary Track",
+            slug: "secondary-track",
+        },
+    ];
+    const trackConfigByKey = Object.fromEntries(trackDefinitions.map((track) => [track.key, track]));
 
     const timerEl = document.getElementById("timer");
     const sessionStateEl = document.getElementById("session-state");
@@ -352,13 +457,22 @@
     const messageTextEl = document.getElementById("message-text");
     const currentSessionTitleEl = document.getElementById("current-session-title");
     const currentSessionNoteEl = document.getElementById("current-session-note");
-    const playButton = document.getElementById("play-button");
-    const pauseButton = document.getElementById("pause-button");
-    const stopButton = document.getElementById("stop-button");
     const resetButton = document.getElementById("reset-button");
     const clipListEl = document.getElementById("clip-list");
     const sessionTranscriptListEl = document.getElementById("session-transcript-list");
     const recentSessionListEl = document.getElementById("recent-session-list");
+    const trackControls = {
+        main: {
+            play: document.getElementById("main-play-button"),
+            pause: document.getElementById("main-pause-button"),
+            stop: document.getElementById("main-stop-button"),
+        },
+        secondary: {
+            play: document.getElementById("secondary-play-button"),
+            pause: document.getElementById("secondary-pause-button"),
+            stop: document.getElementById("secondary-stop-button"),
+        },
+    };
 
     let mediaRecorder = null;
     let mediaStream = null;
@@ -367,22 +481,118 @@
     let currentChunks = [];
     let currentMimeType = "audio/webm";
     let recorderStopIntent = "pause";
+    let activeTrackKey = null;
+    let pendingTrackKey = null;
     let currentSession = createEmptySession();
     let dbPromise = null;
     let pollInterval = null;
     let serverSessions = JSON.parse(document.getElementById("initial-server-sessions").textContent);
     const clipAudioUrls = new Map();
 
-    function createEmptySession() {
+    function createEmptySession(uploadedJobs = []) {
         return {
             id: sessionStorageKey,
-            version: 1,
+            version: 2,
             browserSessionKey: generateBrowserSessionKey(),
             serverSessionId: null,
-            finished: false,
-            nextNumber: 1,
+            nextUploadNumber: 1,
+            nextTrackNumbers: {
+                main: 1,
+                secondary: 1,
+            },
+            finishedTracks: {
+                main: false,
+                secondary: false,
+            },
             clips: [],
+            uploadedJobs: sanitizeUploadedJobs(uploadedJobs),
         };
+    }
+
+    function toPositiveInteger(value, fallback = 1) {
+        const parsed = Number.parseInt(value, 10);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+    }
+
+    function getTrackConfig(trackKey) {
+        return trackConfigByKey[normalizeTrackKey(trackKey)];
+    }
+
+    function normalizeTrackKey(value) {
+        return value === "secondary" ? "secondary" : "main";
+    }
+
+    function buildTrackClipLabel(trackKey, trackNumber) {
+        const track = getTrackConfig(trackKey);
+        return `track-${trackNumber}-${track.slug}`;
+    }
+
+    function createEmptyFinishedTracks() {
+        return {
+            main: false,
+            secondary: false,
+        };
+    }
+
+    function createEmptyTrackNumbers() {
+        return {
+            main: 1,
+            secondary: 1,
+        };
+    }
+
+    function sanitizeUploadedJobs(uploadedJobs) {
+        if (!Array.isArray(uploadedJobs)) {
+            return [];
+        }
+
+        return uploadedJobs
+            .filter((entry) => entry && entry.jobId)
+            .map((entry) => {
+                const trackKey = normalizeTrackKey(entry.trackKey);
+                const trackNumber = toPositiveInteger(entry.trackNumber, 1);
+                return {
+                    jobId: entry.jobId,
+                    sessionId: entry.sessionId || null,
+                    browserSessionKey: entry.browserSessionKey || "",
+                    trackKey,
+                    trackNumber,
+                    uploadNumber: entry.uploadNumber ? toPositiveInteger(entry.uploadNumber, trackNumber) : null,
+                    clipLabel: entry.clipLabel || buildTrackClipLabel(trackKey, trackNumber),
+                    filename: entry.filename || "",
+                    uploadedAt: entry.uploadedAt || null,
+                };
+            });
+    }
+
+    function sanitizeClip(clip) {
+        const trackKey = normalizeTrackKey(clip.trackKey);
+        const trackNumber = toPositiveInteger(clip.trackNumber || clip.number, 1);
+        const label = clip.label || buildTrackClipLabel(trackKey, trackNumber);
+        const mimeType = clip.mimeType || clip.blob?.type || "audio/webm";
+        const extension = getFileExtension(mimeType);
+
+        return {
+            id: clip.id || generateClipId(),
+            trackKey,
+            trackNumber,
+            label,
+            createdAt: clip.createdAt || new Date().toISOString(),
+            durationSeconds: clip.durationSeconds || null,
+            blob: clip.blob,
+            mimeType,
+            filename: clip.filename || `${label}.${extension}`,
+            uploadState: clip.uploadState || "draft",
+            serverStatus: clip.serverStatus || "Waiting",
+            jobId: clip.jobId || null,
+            transcriptText: clip.transcriptText || "",
+            errorMessage: clip.errorMessage || "",
+            uploadNumber: clip.uploadNumber ? toPositiveInteger(clip.uploadNumber, trackNumber) : null,
+        };
+    }
+
+    function resetDraftStatePreservingUploads() {
+        currentSession = createEmptySession(currentSession.uploadedJobs);
     }
 
     function formatTime(totalSeconds) {
@@ -485,6 +695,7 @@
         }
 
         mediaRecorder = null;
+        activeTrackKey = null;
     }
 
     function getClipBadgeClass(clip) {
@@ -611,27 +822,106 @@
         serverSessions.sort((left, right) => right.id - left.id);
     }
 
+    function getTrackClips(trackKey) {
+        return currentSession.clips
+            .filter((clip) => clip.trackKey === trackKey)
+            .sort((left, right) => left.trackNumber - right.trackNumber);
+    }
+
+    function getTrackButtonLabels(trackKey) {
+        const uploadedLabels = currentSession.uploadedJobs
+            .filter((job) => job.browserSessionKey === currentSession.browserSessionKey && job.trackKey === trackKey)
+            .sort((left, right) => left.trackNumber - right.trackNumber)
+            .map((job) => job.clipLabel);
+
+        const draftLabels = getTrackClips(trackKey).map((clip) => clip.label);
+        return [...uploadedLabels, ...draftLabels];
+    }
+
+    function setTrackPlayButtonLabel(trackKey) {
+        const control = trackControls[trackKey];
+        const button = control.play;
+        const labels = getTrackButtonLabels(trackKey);
+        const track = getTrackConfig(trackKey);
+
+        button.replaceChildren();
+
+        const stack = document.createElement("span");
+        stack.className = "button-stack";
+
+        const title = document.createElement("span");
+        title.className = "button-title";
+        title.textContent = track.buttonTitle;
+
+        const subtitle = document.createElement("span");
+        subtitle.className = "button-subtitle";
+        subtitle.textContent = labels.length ? labels.join(", ") : "No takes yet";
+
+        stack.appendChild(title);
+        stack.appendChild(subtitle);
+        button.appendChild(stack);
+    }
+
+    function getFinishedTrackNames() {
+        return trackDefinitions
+            .filter((track) => currentSession.finishedTracks[track.key])
+            .map((track) => track.title);
+    }
+
     function updateControls() {
         const isRecording = Boolean(mediaRecorder && mediaRecorder.state === "recording");
         const hasClips = currentSession.clips.length > 0;
 
-        playButton.disabled = isRecording || currentSession.finished;
-        pauseButton.disabled = !isRecording;
-        stopButton.disabled = currentSession.finished || (!isRecording && !hasClips);
-        resetButton.disabled = isRecording || (!hasClips && !currentSession.finished);
+        trackDefinitions.forEach((track) => {
+            const trackClips = getTrackClips(track.key);
+            const isActiveRecording = isRecording && activeTrackKey === track.key;
+
+            trackControls[track.key].play.disabled = isActiveRecording || currentSession.finishedTracks[track.key];
+            trackControls[track.key].pause.disabled = !isActiveRecording;
+            trackControls[track.key].stop.disabled = currentSession.finishedTracks[track.key] || (!isActiveRecording && trackClips.length === 0);
+            setTrackPlayButtonLabel(track.key);
+        });
+
+        resetButton.disabled = isRecording || (!hasClips && !getFinishedTrackNames().length);
 
         timerEl.textContent = formatTime(elapsedSeconds);
         clipCountEl.textContent = String(currentSession.clips.length);
 
-        if (isRecording) {
-            sessionStateEl.textContent = "Recording";
-        } else if (currentSession.finished && hasClips) {
-            sessionStateEl.textContent = "Finished";
-        } else if (hasClips) {
-            sessionStateEl.textContent = "Ready";
-        } else {
-            sessionStateEl.textContent = "Idle";
+        if (isRecording && activeTrackKey) {
+            sessionStateEl.textContent = `Recording ${getTrackConfig(activeTrackKey).title}`;
+            return;
         }
+
+        if (hasClips) {
+            const finishedTrackNames = getFinishedTrackNames();
+            if (finishedTrackNames.length === trackDefinitions.length) {
+                sessionStateEl.textContent = "Tracks Finished";
+            } else if (finishedTrackNames.length) {
+                sessionStateEl.textContent = `${finishedTrackNames.join(" / ")} Finished`;
+            } else {
+                sessionStateEl.textContent = "Ready";
+            }
+            return;
+        }
+
+        sessionStateEl.textContent = "Idle";
+    }
+
+    function createMetaPanel(label, value) {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+
+        const labelEl = document.createElement("span");
+        labelEl.className = "label";
+        labelEl.textContent = label;
+
+        const valueEl = document.createElement("span");
+        valueEl.className = "value";
+        valueEl.textContent = value;
+
+        panel.appendChild(labelEl);
+        panel.appendChild(valueEl);
+        return panel;
     }
 
     function renderClipList() {
@@ -642,17 +932,43 @@
             const emptyPanel = document.createElement("div");
             emptyPanel.className = "panel empty-state";
             emptyPanel.innerHTML = `
-                <span class="label">No Local Draft Session</span>
-                <p class="muted-note">Use Play to begin recording. Uploaded takes belong to the server and appear in Recent Sessions below.</p>
+                <span class="label">No Local Draft Takes</span>
+                <p class="muted-note">Use Main Track or Second Track to begin recording. Uploaded takes keep their track grouping in Recent Sessions below.</p>
             `;
             clipListEl.appendChild(emptyPanel);
             return;
         }
 
-        currentSession.clips
-            .slice()
-            .sort((left, right) => left.number - right.number)
-            .forEach((clip) => {
+        trackDefinitions.forEach((track) => {
+            const trackClips = getTrackClips(track.key);
+            if (!trackClips.length) {
+                return;
+            }
+
+            const groupSection = document.createElement("section");
+            groupSection.className = "track-group";
+
+            const groupHeader = document.createElement("div");
+            groupHeader.className = "track-heading";
+
+            const groupTitleWrap = document.createElement("div");
+            const groupTitle = document.createElement("h3");
+            groupTitle.textContent = track.transcriptTitle;
+            const groupNote = document.createElement("p");
+            groupNote.className = "muted-note";
+            groupNote.textContent = `${trackClips.length} saved take${trackClips.length === 1 ? "" : "s"} waiting in this browser.`;
+            groupTitleWrap.appendChild(groupTitle);
+            groupTitleWrap.appendChild(groupNote);
+
+            const statusBadge = document.createElement("span");
+            statusBadge.className = `badge ${currentSession.finishedTracks[track.key] ? "completed" : ""}`.trim();
+            statusBadge.textContent = currentSession.finishedTracks[track.key] ? "Track Finished" : "Draft";
+
+            groupHeader.appendChild(groupTitleWrap);
+            groupHeader.appendChild(statusBadge);
+            groupSection.appendChild(groupHeader);
+
+            trackClips.forEach((clip) => {
                 const article = document.createElement("article");
                 article.className = "job-card";
 
@@ -662,7 +978,7 @@
                 const header = document.createElement("div");
                 const title = document.createElement("h3");
                 title.className = "job-title";
-                title.textContent = `${clip.number}. Take #${clip.number}`;
+                title.textContent = clip.label;
                 const created = document.createElement("p");
                 created.className = "muted-note";
                 created.textContent = `Saved ${new Date(clip.createdAt).toLocaleString()}`;
@@ -679,13 +995,11 @@
 
                 const metaGrid = document.createElement("div");
                 metaGrid.className = "meta-grid";
-
+                metaGrid.appendChild(createMetaPanel("Track", track.transcriptTitle));
                 metaGrid.appendChild(createMetaPanel("Duration", clip.durationSeconds ? `${clip.durationSeconds} sec` : "Unknown"));
-                metaGrid.appendChild(createMetaPanel("Local File", clip.filename || `take-${clip.number}.${getFileExtension(clip.mimeType || "")}`));
+                metaGrid.appendChild(createMetaPanel("Local File", clip.filename || `${clip.label}.${getFileExtension(clip.mimeType || "")}`));
                 metaGrid.appendChild(createMetaPanel("Storage", "Browser draft"));
-                metaGrid.appendChild(createMetaPanel("Upload", "Not uploaded"));
-                metaGrid.appendChild(createMetaPanel("Status", "Local only"));
-
+                metaGrid.appendChild(createMetaPanel("Upload", clip.uploadNumber ? `Server take ${clip.uploadNumber}` : "Not uploaded"));
                 article.appendChild(metaGrid);
 
                 if (clip.blob) {
@@ -705,7 +1019,7 @@
                 uploadButton.className = "primary";
                 uploadButton.dataset.action = "upload";
                 uploadButton.dataset.clipId = clip.id;
-                uploadButton.textContent = clip.jobId ? "Re-upload" : "Upload Take";
+                uploadButton.textContent = `Upload ${track.transcriptTitle}`;
                 uploadButton.disabled = !(clip.uploadState === "draft" || clip.uploadState === "failed");
                 clipActions.appendChild(uploadButton);
 
@@ -723,7 +1037,7 @@
                 if (clip.errorMessage) {
                     const errorDetails = document.createElement("details");
                     const errorSummary = document.createElement("summary");
-                    errorSummary.textContent = `Show Upload Error For Take #${clip.number}`;
+                    errorSummary.textContent = `Show Upload Error For ${clip.label}`;
                     const errorBody = document.createElement("pre");
                     errorBody.className = "danger";
                     errorBody.textContent = clip.errorMessage;
@@ -734,17 +1048,205 @@
                     const waitingText = document.createElement("p");
                     waitingText.className = "muted-note";
                     waitingText.textContent = clip.uploadState === "draft"
-                        ? "This take is saved locally and ready to upload."
+                        ? `${track.transcriptTitle} is saved locally and ready to upload.`
                         : "Transcript text is not available yet. The app will keep checking while this page stays open.";
                     article.appendChild(waitingText);
                 }
 
-                clipListEl.appendChild(article);
+                groupSection.appendChild(article);
             });
+
+            clipListEl.appendChild(groupSection);
+        });
+    }
+
+    function getUploadedJobMeta(jobId) {
+        return currentSession.uploadedJobs.find((job) => job.jobId === jobId) || null;
+    }
+
+    function getGroupedSessionJobs(session) {
+        const groups = trackDefinitions.map((track) => ({
+            key: track.key,
+            title: track.transcriptTitle,
+            items: [],
+        }));
+        const ungrouped = {
+            key: "ungrouped",
+            title: "Ungrouped",
+            items: [],
+        };
+
+        (session.jobs || []).forEach((job) => {
+            const meta = getUploadedJobMeta(job.id);
+            const targetGroup = meta ? groups.find((group) => group.key === meta.trackKey) : ungrouped;
+            targetGroup.items.push({ job, meta });
+        });
+
+        groups.forEach((group) => {
+            group.items.sort((left, right) => {
+                const leftNumber = left.meta ? left.meta.trackNumber : left.job.take_number;
+                const rightNumber = right.meta ? right.meta.trackNumber : right.job.take_number;
+                return leftNumber - rightNumber;
+            });
+        });
+
+        ungrouped.items.sort((left, right) => left.job.take_number - right.job.take_number);
+        return [...groups.filter((group) => group.items.length > 0), ...(ungrouped.items.length ? [ungrouped] : [])];
+    }
+
+    function buildGroupedTranscriptText(groups) {
+        return groups
+            .map((group) => {
+                const body = group.items
+                    .map(({ job, meta }) => {
+                        const label = meta ? meta.clipLabel : `take-${job.take_number}`;
+                        if (job.transcript_text) {
+                            return `${label}\n${job.transcript_text}`;
+                        }
+
+                        if (job.error_message) {
+                            return `${label}\nError: ${job.error_message}`;
+                        }
+
+                        return `${label}\nTranscript is not available yet.`;
+                    })
+                    .join("\n\n");
+
+                return `${group.title}\n${body}`;
+            })
+            .join("\n\n");
+    }
+
+    function appendSessionGroups(container, groupedJobs) {
+        groupedJobs.forEach((group) => {
+            const section = document.createElement("section");
+            section.className = "track-group";
+
+            const groupHeader = document.createElement("div");
+            groupHeader.className = "track-heading";
+
+            const groupLabel = document.createElement("div");
+            const title = document.createElement("h4");
+            title.textContent = group.title;
+            const note = document.createElement("p");
+            note.className = "muted-note";
+            note.textContent = `${group.items.length} recording${group.items.length === 1 ? "" : "s"} in this group.`;
+            groupLabel.appendChild(title);
+            groupLabel.appendChild(note);
+
+            groupHeader.appendChild(groupLabel);
+            section.appendChild(groupHeader);
+
+            group.items.forEach(({ job, meta }) => {
+                const jobCard = document.createElement("div");
+                jobCard.className = "job-card";
+
+                const jobTop = document.createElement("div");
+                jobTop.className = "job-top";
+
+                const jobHeader = document.createElement("div");
+                const jobTitle = document.createElement("h4");
+                jobTitle.className = "job-title";
+                jobTitle.textContent = meta ? meta.clipLabel : `Take ${job.take_number}`;
+                const jobMeta = document.createElement("p");
+                jobMeta.className = "muted-note";
+                jobMeta.textContent = meta && meta.filename
+                    ? `${meta.filename} · Job #${job.id}`
+                    : `Job #${job.id}`;
+                jobHeader.appendChild(jobTitle);
+                jobHeader.appendChild(jobMeta);
+
+                const jobBadge = document.createElement("span");
+                jobBadge.className = `badge ${job.status}`.trim();
+                jobBadge.textContent = job.status.charAt(0).toUpperCase() + job.status.slice(1);
+
+                jobTop.appendChild(jobHeader);
+                jobTop.appendChild(jobBadge);
+                jobCard.appendChild(jobTop);
+
+                const metaGrid = document.createElement("div");
+                metaGrid.className = "meta-grid";
+                metaGrid.appendChild(createMetaPanel("Track", group.title));
+                metaGrid.appendChild(createMetaPanel("Server Take", `#${job.take_number}`));
+                metaGrid.appendChild(createMetaPanel("Language", job.language || "en"));
+                metaGrid.appendChild(createMetaPanel("Duration", job.duration_seconds ? `${job.duration_seconds} sec` : "Unknown"));
+                metaGrid.appendChild(createMetaPanel("Started", formatDateTime(job.started_at)));
+                metaGrid.appendChild(createMetaPanel("Finished", formatDateTime(job.finished_at)));
+                jobCard.appendChild(metaGrid);
+
+                if (job.audio_url) {
+                    const audio = document.createElement("audio");
+                    audio.controls = true;
+                    audio.preload = "none";
+                    const source = document.createElement("source");
+                    source.src = job.audio_url;
+                    audio.appendChild(source);
+                    jobCard.appendChild(audio);
+                }
+
+                section.appendChild(jobCard);
+            });
+
+            container.appendChild(section);
+        });
+    }
+
+    function renderCurrentSessionTranscriptSummary() {
+        sessionTranscriptListEl.innerHTML = "";
+
+        if (!currentSession.serverSessionId) {
+            return;
+        }
+
+        const session = serverSessions.find((item) => item.id === currentSession.serverSessionId);
+        if (!session) {
+            return;
+        }
+
+        const groupedJobs = getGroupedSessionJobs(session);
+        if (!groupedJobs.length) {
+            return;
+        }
+
+        const article = document.createElement("article");
+        article.className = "job-card";
+
+        const top = document.createElement("div");
+        top.className = "job-top";
+
+        const header = document.createElement("div");
+        const title = document.createElement("h3");
+        title.className = "job-title";
+        title.textContent = `Current Grouped Transcript · Session #${session.id}`;
+        const note = document.createElement("p");
+        note.className = "muted-note";
+        note.textContent = "Uploaded jobs from this in-browser draft stay grouped by track here while the session is active.";
+        header.appendChild(title);
+        header.appendChild(note);
+
+        const badge = document.createElement("span");
+        const aggregateStatus = getAggregateStatusForSession(session);
+        badge.className = `badge ${aggregateStatus}`.trim();
+        badge.textContent = aggregateStatus.charAt(0).toUpperCase() + aggregateStatus.slice(1);
+
+        top.appendChild(header);
+        top.appendChild(badge);
+        article.appendChild(top);
+
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Show Grouped Transcript";
+        details.appendChild(summary);
+
+        const transcript = document.createElement("pre");
+        transcript.textContent = buildGroupedTranscriptText(groupedJobs);
+        details.appendChild(transcript);
+        article.appendChild(details);
+
+        sessionTranscriptListEl.appendChild(article);
     }
 
     function renderServerSessions() {
-        sessionTranscriptListEl.innerHTML = "";
         recentSessionListEl.innerHTML = "";
 
         if (!serverSessions.length) {
@@ -787,76 +1289,16 @@
                 top.appendChild(badge);
                 article.appendChild(top);
 
-                session.jobs
-                    .slice()
-                    .sort((left, right) => left.take_number - right.take_number)
-                    .forEach((job) => {
-                        const jobCard = document.createElement("div");
-                        jobCard.className = "job-card";
-
-                        const jobTop = document.createElement("div");
-                        jobTop.className = "job-top";
-
-                        const jobHeader = document.createElement("div");
-                        const jobTitle = document.createElement("h4");
-                        jobTitle.className = "job-title";
-                        jobTitle.textContent = `Take ${job.take_number}${job.original_filename ? ` · ${job.original_filename}` : ""}`;
-                        const jobMeta = document.createElement("p");
-                        jobMeta.className = "muted-note";
-                        jobMeta.textContent = `Job #${job.id}`;
-                        jobHeader.appendChild(jobTitle);
-                        jobHeader.appendChild(jobMeta);
-
-                        const jobBadge = document.createElement("span");
-                        jobBadge.className = `badge ${job.status}`.trim();
-                        jobBadge.textContent = job.status.charAt(0).toUpperCase() + job.status.slice(1);
-
-                        jobTop.appendChild(jobHeader);
-                        jobTop.appendChild(jobBadge);
-                        jobCard.appendChild(jobTop);
-
-                        const metaGrid = document.createElement("div");
-                        metaGrid.className = "meta-grid";
-                        metaGrid.appendChild(createMetaPanel("Language", job.language || "en"));
-                        metaGrid.appendChild(createMetaPanel("Duration", job.duration_seconds ? `${job.duration_seconds} sec` : "Unknown"));
-                        metaGrid.appendChild(createMetaPanel("Started", formatDateTime(job.started_at)));
-                        metaGrid.appendChild(createMetaPanel("Finished", formatDateTime(job.finished_at)));
-                        jobCard.appendChild(metaGrid);
-
-                        if (job.audio_url) {
-                            const audio = document.createElement("audio");
-                            audio.controls = true;
-                            audio.preload = "none";
-                            const source = document.createElement("source");
-                            source.src = job.audio_url;
-                            audio.appendChild(source);
-                            jobCard.appendChild(audio);
-                        }
-
-                        article.appendChild(jobCard);
-                    });
+                const groupedJobs = getGroupedSessionJobs(session);
+                appendSessionGroups(article, groupedJobs);
 
                 const details = document.createElement("details");
                 const summary = document.createElement("summary");
-                summary.textContent = "Show Transcript";
+                summary.textContent = "Show Grouped Transcript";
                 details.appendChild(summary);
 
                 const transcript = document.createElement("pre");
-                transcript.textContent = session.jobs
-                    .slice()
-                    .sort((left, right) => left.take_number - right.take_number)
-                    .map((job) => {
-                        if (job.transcript_text) {
-                            return `${job.take_number}. ${job.transcript_text}`;
-                        }
-
-                        if (job.error_message) {
-                            return `${job.take_number}. Error: ${job.error_message}`;
-                        }
-
-                        return `${job.take_number}. Transcript is not available yet.`;
-                    })
-                    .join("\n\n");
+                transcript.textContent = buildGroupedTranscriptText(groupedJobs);
                 details.appendChild(transcript);
 
                 article.appendChild(details);
@@ -864,30 +1306,14 @@
             });
     }
 
-    function createMetaPanel(label, value) {
-        const panel = document.createElement("div");
-        panel.className = "panel";
-
-        const labelEl = document.createElement("span");
-        labelEl.className = "label";
-        labelEl.textContent = label;
-
-        const valueEl = document.createElement("span");
-        valueEl.className = "value";
-        valueEl.textContent = value;
-
-        panel.appendChild(labelEl);
-        panel.appendChild(valueEl);
-        return panel;
-    }
-
     function renderApp() {
         currentSessionTitleEl.textContent = "Current Session";
         currentSessionNoteEl.textContent = currentSession.clips.length
-            ? "Only local, not-yet-uploaded takes stay here. Once uploaded, they move to Recent Sessions below."
-            : "There is no active local session right now. Uploaded takes belong to the server and appear in Recent Sessions below.";
+            ? "Only local, not-yet-uploaded takes stay here. Once uploaded, the server transcript is still grouped by track using your browser-stored track metadata."
+            : "There is no active local draft right now. Uploaded takes remain grouped in Recent Sessions below using metadata saved in this browser.";
         updateControls();
         renderClipList();
+        renderCurrentSessionTranscriptSummary();
         renderServerSessions();
     }
 
@@ -915,6 +1341,32 @@
         return dbPromise;
     }
 
+    function deriveNextTrackNumbers(clips, uploadedJobs, storedTrackNumbers) {
+        const nextTrackNumbers = createEmptyTrackNumbers();
+
+        trackDefinitions.forEach((track) => {
+            const clipNumbers = clips
+                .filter((clip) => clip.trackKey === track.key)
+                .map((clip) => clip.trackNumber);
+            const uploadedNumbers = uploadedJobs
+                .filter((job) => job.trackKey === track.key)
+                .map((job) => job.trackNumber);
+            const storedNumber = storedTrackNumbers && storedTrackNumbers[track.key]
+                ? toPositiveInteger(storedTrackNumbers[track.key], 1)
+                : 1;
+            nextTrackNumbers[track.key] = Math.max(storedNumber, Math.max(...clipNumbers, ...uploadedNumbers, 0) + 1);
+        });
+
+        return nextTrackNumbers;
+    }
+
+    function deriveNextUploadNumber(clips, uploadedJobs, storedValue) {
+        const clipNumbers = clips.map((clip) => clip.uploadNumber || 0);
+        const uploadedNumbers = uploadedJobs.map((job) => job.uploadNumber || 0);
+        const storedNumber = storedValue ? toPositiveInteger(storedValue, 1) : 1;
+        return Math.max(storedNumber, Math.max(...clipNumbers, ...uploadedNumbers, 0) + 1);
+    }
+
     async function loadPersistedSession() {
         const db = await openSessionDatabase();
         if (!db) {
@@ -933,18 +1385,32 @@
                     return;
                 }
 
-                const sanitizedClips = Array.isArray(stored.clips)
-                    ? stored.clips.filter((clip) => !clip.jobId && clip.uploadState !== "completed" && clip.uploadState !== "processing")
-                    : [];
+                const uploadedJobs = sanitizeUploadedJobs(stored.uploadedJobs);
+                const rawClips = Array.isArray(stored.clips) ? stored.clips : [];
+                const sanitizedClips = rawClips
+                    .filter((clip) => !clip.jobId && clip.uploadState !== "completed" && clip.uploadState !== "processing")
+                    .map((clip) => sanitizeClip(stored.version >= 2 ? clip : { ...clip, trackKey: "main", trackNumber: clip.number || 1, label: buildTrackClipLabel("main", clip.number || 1) }));
+
+                const nextTrackNumbers = deriveNextTrackNumbers(sanitizedClips, uploadedJobs, stored.nextTrackNumbers);
+                const finishedTracks = stored.version >= 2
+                    ? {
+                        ...createEmptyFinishedTracks(),
+                        ...stored.finishedTracks,
+                    }
+                    : {
+                        main: Boolean(stored.finished),
+                        secondary: false,
+                    };
 
                 resolve({
-                    ...createEmptySession(),
-                    ...stored,
+                    ...createEmptySession(uploadedJobs),
                     browserSessionKey: sanitizedClips.length ? (stored.browserSessionKey || generateBrowserSessionKey()) : generateBrowserSessionKey(),
                     serverSessionId: sanitizedClips.length ? (stored.serverSessionId || null) : null,
-                    finished: sanitizedClips.length ? Boolean(stored.finished) : false,
-                    nextNumber: sanitizedClips.length ? (stored.nextNumber || (Math.max(...sanitizedClips.map((clip) => clip.number), 0) + 1)) : 1,
+                    nextUploadNumber: deriveNextUploadNumber(sanitizedClips, uploadedJobs, stored.nextUploadNumber || stored.nextNumber),
+                    nextTrackNumbers,
+                    finishedTracks: sanitizedClips.length ? finishedTracks : createEmptyFinishedTracks(),
                     clips: sanitizedClips,
+                    uploadedJobs,
                 });
             };
             request.onerror = () => reject(request.error);
@@ -966,24 +1432,23 @@
         });
     }
 
-    async function clearPersistedSession() {
-        const db = await openSessionDatabase();
-        if (!db) {
+    async function startRecording(trackKey) {
+        const track = getTrackConfig(trackKey);
+
+        if (currentSession.finishedTracks[trackKey]) {
+            setMessage(`${track.title} is already finished. Reset the session to start that track again.`, true);
             return;
         }
 
-        return new Promise((resolve, reject) => {
-            const transaction = db.transaction("sessions", "readwrite");
-            const store = transaction.objectStore("sessions");
-            const request = store.delete(sessionStorageKey);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
-        });
-    }
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+            if (activeTrackKey === trackKey) {
+                return;
+            }
 
-    async function startRecording() {
-        if (currentSession.finished) {
-            setMessage("This session is finished. Reset the session to begin a new one.", true);
+            pendingTrackKey = trackKey;
+            recorderStopIntent = "pause";
+            mediaRecorder.stop();
+            setMessage(`Switching from ${getTrackConfig(activeTrackKey).title} to ${track.title}. The current take will be saved first.`, false, true);
             return;
         }
 
@@ -999,6 +1464,7 @@
             mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
             currentChunks = [];
             elapsedSeconds = 0;
+            activeTrackKey = trackKey;
             timerEl.textContent = formatTime(0);
 
             mediaRecorder.addEventListener("dataavailable", (event) => {
@@ -1008,33 +1474,44 @@
             });
 
             mediaRecorder.addEventListener("stop", async () => {
+                const finishedTrackKey = activeTrackKey;
+                const finishedTrack = getTrackConfig(finishedTrackKey);
                 const clipDuration = elapsedSeconds;
                 const blobType = mediaRecorder && mediaRecorder.mimeType ? mediaRecorder.mimeType : currentMimeType;
                 const recordedBlob = new Blob(currentChunks, { type: blobType || "audio/webm" });
                 const intent = recorderStopIntent;
+                const nextTrackToStart = pendingTrackKey;
+                pendingTrackKey = null;
+
                 cleanupRecorder();
 
                 if (recordedBlob.size > 0) {
+                    const trackNumber = currentSession.nextTrackNumbers[finishedTrackKey];
+                    const clipLabel = buildTrackClipLabel(finishedTrackKey, trackNumber);
                     const extension = getFileExtension(recordedBlob.type || "");
+
                     currentSession.clips.push({
                         id: generateClipId(),
-                        number: currentSession.nextNumber,
+                        trackKey: finishedTrackKey,
+                        trackNumber,
+                        label: clipLabel,
                         createdAt: new Date().toISOString(),
                         durationSeconds: clipDuration,
                         blob: recordedBlob,
                         mimeType: recordedBlob.type || blobType || "audio/webm",
-                        filename: `take-${currentSession.nextNumber}.${extension}`,
+                        filename: `${clipLabel}.${extension}`,
                         uploadState: "draft",
                         serverStatus: "Waiting",
                         jobId: null,
                         transcriptText: "",
                         errorMessage: "",
+                        uploadNumber: null,
                     });
-                    currentSession.nextNumber += 1;
+                    currentSession.nextTrackNumbers[finishedTrackKey] += 1;
                 }
 
-                if (intent === "finish") {
-                    currentSession.finished = true;
+                if (intent === "finish-track") {
+                    currentSession.finishedTracks[finishedTrackKey] = true;
                 }
 
                 await saveSession();
@@ -1042,19 +1519,27 @@
 
                 if (recordedBlob.size === 0) {
                     setMessage("The browser returned an empty recording. Please try again.", true);
+                    if (nextTrackToStart) {
+                        await startRecording(nextTrackToStart);
+                    }
                     return;
                 }
 
-                if (intent === "finish") {
-                    setMessage("The current take was saved and the whole session is now finished. Upload each numbered take separately or reset to begin again.", false, true);
+                if (nextTrackToStart) {
+                    await startRecording(nextTrackToStart);
+                    return;
+                }
+
+                if (intent === "finish-track") {
+                    setMessage(`${finishedTrack.title} saved ${buildTrackClipLabel(finishedTrackKey, currentSession.nextTrackNumbers[finishedTrackKey] - 1)} and is now finished.`, false, true);
                 } else {
-                    setMessage("The current take was saved locally. Press Play to record the next take or upload this one when ready.", false, true);
+                    setMessage(`${finishedTrack.title} saved ${buildTrackClipLabel(finishedTrackKey, currentSession.nextTrackNumbers[finishedTrackKey] - 1)} locally.`, false, true);
                 }
             });
 
             mediaRecorder.start();
             renderApp();
-            setMessage(`Recording in progress. Each take can be up to ${formatTime(maxRecordingSeconds)}.`, false, true);
+            setMessage(`${track.title} is recording. Each take can be up to ${formatTime(maxRecordingSeconds)}.`, false, true);
 
             recordingInterval = window.setInterval(() => {
                 elapsedSeconds += 1;
@@ -1063,7 +1548,7 @@
                 if (elapsedSeconds >= maxRecordingSeconds && mediaRecorder && mediaRecorder.state === "recording") {
                     recorderStopIntent = "pause";
                     mediaRecorder.stop();
-                    setMessage(`The ${formatTime(maxRecordingSeconds)} limit was reached, so this take was saved automatically.`, false, true);
+                    setMessage(`The ${formatTime(maxRecordingSeconds)} limit was reached, so ${track.title.toLowerCase()} was saved automatically.`, false, true);
                 }
             }, 1000);
         } catch (error) {
@@ -1073,33 +1558,35 @@
         }
     }
 
-    function pauseRecording() {
-        if (mediaRecorder && mediaRecorder.state === "recording") {
+    function pauseRecording(trackKey) {
+        if (mediaRecorder && mediaRecorder.state === "recording" && activeTrackKey === trackKey) {
             recorderStopIntent = "pause";
             mediaRecorder.stop();
         }
     }
 
-    async function stopSession() {
-        if (mediaRecorder && mediaRecorder.state === "recording") {
-            recorderStopIntent = "finish";
+    async function stopTrack(trackKey) {
+        const track = getTrackConfig(trackKey);
+
+        if (mediaRecorder && mediaRecorder.state === "recording" && activeTrackKey === trackKey) {
+            recorderStopIntent = "finish-track";
             mediaRecorder.stop();
             return;
         }
 
-        if (currentSession.finished) {
+        if (currentSession.finishedTracks[trackKey]) {
             return;
         }
 
-        if (currentSession.clips.length === 0) {
-            setMessage("Record at least one take before finishing the session.", true);
+        if (getTrackClips(trackKey).length === 0) {
+            setMessage(`Record at least one take before stopping ${track.title}.`, true);
             return;
         }
 
-        currentSession.finished = true;
+        currentSession.finishedTracks[trackKey] = true;
         await saveSession();
         renderApp();
-        setMessage("This recording session is finished. Upload each numbered take separately or reset to start a new session.", false, true);
+        setMessage(`${track.title} is finished. You can still upload its saved takes or reset the session to start over.`, false, true);
     }
 
     async function resetSession() {
@@ -1113,10 +1600,10 @@
             return;
         }
 
-        currentSession = createEmptySession();
-        await clearPersistedSession();
+        resetDraftStatePreservingUploads();
+        await saveSession();
         renderApp();
-        setMessage("The local draft session was cleared. Uploaded server sessions remain listed below.", false, true);
+        setMessage("The local draft session was cleared. Uploaded server sessions remain grouped below.", false, true);
         startPollingIfNeeded();
     }
 
@@ -1133,16 +1620,13 @@
         currentSession.clips = currentSession.clips.filter((item) => item.id !== clipId);
 
         if (currentSession.clips.length === 0) {
-            currentSession.finished = false;
-            currentSession.nextNumber = 1;
-            currentSession.serverSessionId = null;
-            currentSession.browserSessionKey = generateBrowserSessionKey();
+            resetDraftStatePreservingUploads();
         }
 
         await saveSession();
         renderApp();
         startPollingIfNeeded();
-        setMessage(`Take #${clip.number} was removed from the browser session.`, false, true);
+        setMessage(`${clip.label} was removed from the browser session.`, false, true);
     }
 
     async function uploadClip(clipId) {
@@ -1155,6 +1639,11 @@
             return;
         }
 
+        if (!clip.uploadNumber) {
+            clip.uploadNumber = currentSession.nextUploadNumber;
+            currentSession.nextUploadNumber += 1;
+        }
+
         clip.uploadState = "uploading";
         clip.jobId = null;
         clip.serverStatus = "Uploading";
@@ -1162,13 +1651,13 @@
         clip.errorMessage = "";
         await saveSession();
         renderApp();
-        setMessage(`Uploading take #${clip.number} to the server.`, false, true);
+        setMessage(`Uploading ${clip.label} to the server.`, false, true);
 
         const extension = getFileExtension(clip.mimeType || "");
         const formData = new FormData();
-        formData.append("audio_file", clip.blob, clip.filename || `take-${clip.number}.${extension}`);
+        formData.append("audio_file", clip.blob, clip.filename || `${clip.label}.${extension}`);
         formData.append("browser_session_key", currentSession.browserSessionKey);
-        formData.append("take_number", String(clip.number));
+        formData.append("take_number", String(clip.uploadNumber));
 
         try {
             const response = await fetch(createUrl, {
@@ -1186,26 +1675,38 @@
             }
 
             currentSession.serverSessionId = payload.session_id || currentSession.serverSessionId;
+            currentSession.uploadedJobs = [
+                ...currentSession.uploadedJobs.filter((job) => job.jobId !== payload.id),
+                {
+                    jobId: payload.id,
+                    sessionId: payload.session_id || null,
+                    browserSessionKey: currentSession.browserSessionKey,
+                    trackKey: clip.trackKey,
+                    trackNumber: clip.trackNumber,
+                    uploadNumber: clip.uploadNumber,
+                    clipLabel: clip.label,
+                    filename: clip.filename || "",
+                    uploadedAt: new Date().toISOString(),
+                },
+            ];
             upsertServerSessionJob(payload);
             currentSession.clips = currentSession.clips.filter((item) => item.id !== clipId);
 
             if (currentSession.clips.length === 0) {
-                currentSession = createEmptySession();
-                await clearPersistedSession();
-            } else {
-                await saveSession();
+                resetDraftStatePreservingUploads();
             }
 
+            await saveSession();
             renderApp();
             startPollingIfNeeded();
-            setMessage(`Take #${clip.number} was uploaded to Session #${payload.session_id} and moved to Recent Sessions.`, false, true);
+            setMessage(`${clip.label} was uploaded to Session #${payload.session_id} and stays grouped under ${getTrackConfig(clip.trackKey).transcriptTitle}.`, false, true);
         } catch (error) {
             clip.uploadState = "failed";
             clip.serverStatus = "Upload failed";
             clip.errorMessage = error.message;
             await saveSession();
             renderApp();
-            setMessage(`Take #${clip.number} failed to upload: ${error.message}`, true);
+            setMessage(`${clip.label} failed to upload: ${error.message}`, true);
         }
     }
 
@@ -1291,9 +1792,12 @@
         }
     });
 
-    playButton.addEventListener("click", startRecording);
-    pauseButton.addEventListener("click", pauseRecording);
-    stopButton.addEventListener("click", stopSession);
+    trackControls.main.play.addEventListener("click", () => startRecording("main"));
+    trackControls.main.pause.addEventListener("click", () => pauseRecording("main"));
+    trackControls.main.stop.addEventListener("click", () => stopTrack("main"));
+    trackControls.secondary.play.addEventListener("click", () => startRecording("secondary"));
+    trackControls.secondary.pause.addEventListener("click", () => pauseRecording("secondary"));
+    trackControls.secondary.stop.addEventListener("click", () => stopTrack("secondary"));
     resetButton.addEventListener("click", resetSession);
 
     window.addEventListener("beforeunload", (event) => {
@@ -1314,7 +1818,7 @@
             }
 
             if (currentSession.clips.length > 0) {
-                setMessage("Saved takes were restored from this browser. You can continue uploading them individually.", false, true);
+                setMessage("Saved track takes were restored from this browser. You can keep recording, upload them, or switch tracks at any time.", false, true);
             }
 
             if (serverSessions.some((session) => (session.jobs || []).some((job) => job.status === "pending" || job.status === "processing"))) {
